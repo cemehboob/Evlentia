@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import fs from 'node:fs';
 import path from 'node:path';
 
 export const config = {
@@ -18,11 +19,23 @@ let cachedApiModule: ApiModule | null = null;
 
 function loadApiModule(): ApiModule {
   if (cachedApiModule) return cachedApiModule;
-  // Use native Node module loader at runtime so Turbopack does not replace `require`
-  // or fail tracing NestJS optional peer dependencies (fastify, microservices, etc.)
-  const nodeModule = (Function('return process.getBuiltinModule("node:module")')() as typeof import('node:module'));
-  const req = nodeModule.createRequire(path.join(process.cwd(), 'package.json'));
-  cachedApiModule = req('@eventora/api') as ApiModule;
+  const nodeModule = Function('return process.getBuiltinModule("node:module")')() as typeof import('node:module');
+
+  // Resolve directly to compiled apps/api/dist/serverless.js so pnpm workspace symlinks
+  // are never required inside Vercel's /var/task bundle.
+  const candidates = [
+    path.resolve(process.cwd(), '../api/dist/serverless.js'),
+    path.resolve(process.cwd(), 'apps/api/dist/serverless.js'),
+  ];
+  const entry = candidates.find((p) => fs.existsSync(p));
+  if (entry) {
+    const req = nodeModule.createRequire(entry);
+    cachedApiModule = req(entry) as ApiModule;
+    return cachedApiModule;
+  }
+
+  const fallbackReq = nodeModule.createRequire(path.join(process.cwd(), 'package.json'));
+  cachedApiModule = fallbackReq('@eventora/api') as ApiModule;
   return cachedApiModule;
 }
 
