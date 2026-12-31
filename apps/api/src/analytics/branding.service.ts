@@ -7,7 +7,6 @@ import {
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import PDFDocument from 'pdfkit';
 import type { Request } from 'express';
 import type { BrandAssetVariant } from '@eventora/db';
 import { PrismaService } from '../common/prisma.service';
@@ -345,6 +344,7 @@ export class BrandingService {
       this.getActiveLogo(null, 'LIGHT'),
     ]);
 
+    const { default: PDFDocument } = await import('pdfkit');
     return new Promise<Buffer>((resolve, reject) => {
       const doc = new PDFDocument({ size: 'A4', margin: 48, bufferPages: true });
       const chunks: Buffer[] = [];

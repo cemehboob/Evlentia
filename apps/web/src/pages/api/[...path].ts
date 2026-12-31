@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export const config = {
   api: {
@@ -15,33 +16,41 @@ type ApiModule = {
   handleApiRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 };
 
-let cachedApiModule: ApiModule | null = null;
+let cachedApiPromise: Promise<ApiModule> | null = null;
 
-function loadApiModule(): ApiModule {
-  if (cachedApiModule) return cachedApiModule;
-  const nodeModule = Function('return process.getBuiltinModule("node:module")')() as typeof import('node:module');
+function loadApiModule(): Promise<ApiModule> {
+  if (cachedApiPromise) return cachedApiPromise;
 
-  // Resolve directly to compiled apps/api/dist/serverless.js so pnpm workspace symlinks
-  // are never required inside Vercel's /var/task bundle.
+  // Use native ESM dynamic import() on the bundled dist/serverless.mjs so
+  // NestJS 12 ESM packages (@nestjs/core, @nestjs/common, etc.) work on every
+  // Node.js version (20, 22, 24, 26) without ERR_REQUIRE_ESM.
+  const nativeImport = Function('specifier', 'return import(specifier)') as (
+    specifier: string,
+  ) => Promise<ApiModule>;
+
   const candidates = [
-    path.resolve(process.cwd(), '../api/dist/serverless.js'),
-    path.resolve(process.cwd(), 'apps/api/dist/serverless.js'),
+    path.resolve(process.cwd(), '../api/dist/serverless.mjs'),
+    path.resolve(process.cwd(), 'apps/api/dist/serverless.mjs'),
   ];
   const entry = candidates.find((p) => fs.existsSync(p));
-  if (entry) {
-    const req = nodeModule.createRequire(entry);
-    cachedApiModule = req(entry) as ApiModule;
-    return cachedApiModule;
+  if (!entry) {
+    throw new Error(
+      `Evlentia API serverless bundle not found. Checked: ${candidates.join(', ')} (cwd=${process.cwd()})`,
+    );
   }
 
-  const fallbackReq = nodeModule.createRequire(path.join(process.cwd(), 'package.json'));
-  cachedApiModule = fallbackReq('@eventora/api') as ApiModule;
-  return cachedApiModule;
+  cachedApiPromise = nativeImport(pathToFileURL(entry).href)
+    .then((m: any) => (typeof m?.handleApiRequest === 'function' ? m : m?.default))
+    .catch((err) => {
+      cachedApiPromise = null;
+      throw err;
+    });
+  return cachedApiPromise;
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {
-    const api = loadApiModule();
+    const api = await loadApiModule();
     await api.handleApiRequest(req, res);
   } catch (err) {
     console.error('[evlentia-serverless-api] Unhandled error:', err);

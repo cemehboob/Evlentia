@@ -8,7 +8,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import {
   formatMoney,
@@ -457,6 +456,7 @@ export class CommerceService {
       if (obj) orgLogo = obj.body;
     }
 
+    const { default: PDFDocument } = await import('pdfkit');
     const buffer = await new Promise<Buffer>((resolve, reject) => {
       const doc = new PDFDocument({ size: 'A4', margin: 48 });
       const chunks: Buffer[] = [];

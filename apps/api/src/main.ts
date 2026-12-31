@@ -35,14 +35,20 @@ export function configureApp(app: INestApplication) {
   });
   app.setGlobalPrefix('api/v1');
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Evlentia API')
-    .setDescription('One Platform. Every Event. — REST API (Phase 1)')
-    .setVersion('0.1.0')
-    .addBearerAuth()
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document);
+  if (process.env.VERCEL !== '1') {
+    try {
+      const swaggerConfig = new DocumentBuilder()
+        .setTitle('Evlentia API')
+        .setDescription('One Platform. Every Event. — REST API')
+        .setVersion('1.0.0')
+        .addBearerAuth()
+        .build();
+      const document = SwaggerModule.createDocument(app, swaggerConfig);
+      SwaggerModule.setup('api/docs', app, document);
+    } catch {
+      // Swagger static UI assets are optional in bundled serverless environments
+    }
+  }
 }
 
 async function bootstrap() {

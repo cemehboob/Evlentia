@@ -1,5 +1,4 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import PDFDocument from 'pdfkit';
 import ExcelJS from 'exceljs';
 import type { Request } from 'express';
 import type { ReportFormat } from '@eventora/db';
@@ -253,6 +252,7 @@ export class ExportService {
     },
     opts: { pageSize: 'A4' | 'LETTER'; orientation: 'PORTRAIT' | 'LANDSCAPE'; generatedBy: string },
   ): Promise<Buffer> {
+    const { default: PDFDocument } = await import('pdfkit');
     return new Promise<Buffer>((resolve, reject) => {
       const doc = new PDFDocument({
         size: opts.pageSize,
