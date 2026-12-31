@@ -14,7 +14,9 @@ import {
   formatMoney,
   formatRange,
   LABELS,
+  maxEventEndLocal,
   STATUS_TRANSITIONS,
+  validateEventDateRange,
   zonedTimeToUtc,
   type CustomFieldType,
   type EventCategory,
@@ -396,16 +398,21 @@ export default function ManageEventPage() {
       !isEventPassedOrFinished &&
       ['DRAFT', 'PUBLISHED', 'POSTPONED'].includes(event.status),
   );
-  const isEditDateInvalid = Boolean(
-    eStartLocal && eEndLocal && new Date(eEndLocal) <= new Date(eStartLocal),
-  );
+  const editDateCheck = validateEventDateRange(eStartLocal, eEndLocal);
+  const isEditDateInvalid = Boolean(editDateCheck.error);
 
   const saveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!event || !canOrganizerEditDetails) return;
-    if (!eStartLocal || !eEndLocal || new Date(eEndLocal) <= new Date(eStartLocal)) {
-      setError('End date and time must be after start date and time.');
+    if (!eStartLocal || !eEndLocal || editDateCheck.error) {
+      setError(editDateCheck.error ?? 'End date and time must be after start date and time.');
       return;
+    }
+    if (editDateCheck.warning) {
+      const ok = window.confirm(
+        `${editDateCheck.warning}\n\nAre you sure you want to save this end date?`,
+      );
+      if (!ok) return;
     }
     setSavingDetails(true);
     setError(null);
@@ -678,14 +685,18 @@ export default function ManageEventPage() {
                     <input
                       type="datetime-local"
                       min={eStartLocal || undefined}
+                      max={maxEventEndLocal(eStartLocal)}
                       className={`ev-input ${isEditDateInvalid ? 'border-[#C62828] ring-1 ring-[#C62828]' : ''}`}
                       value={eEndLocal}
                       onChange={(e) => setEEndLocal(e.target.value)}
                       required
                     />
-                    {isEditDateInvalid && (
-                      <p className="text-xs text-[#C62828] mt-1">
-                        End date and time must be after start date and time.
+                    {editDateCheck.error && (
+                      <p className="text-xs text-[#C62828] mt-1">{editDateCheck.error}</p>
+                    )}
+                    {!editDateCheck.error && editDateCheck.warning && (
+                      <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
+                        ⚠ {editDateCheck.warning}
                       </p>
                     )}
                   </div>

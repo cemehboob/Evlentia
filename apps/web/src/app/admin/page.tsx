@@ -10,6 +10,8 @@ import {
   EVENT_CATEGORIES,
   EVENT_VISIBILITIES,
   formatMoney,
+  maxEventEndLocal,
+  validateEventDateRange,
   zonedTimeToUtc,
   type DisplayPreferences,
   type UiControls,
@@ -185,16 +187,21 @@ export default function AdminPortalPage() {
     setNotice(null);
   };
 
-  const isAdminEvDateInvalid = Boolean(
-    evForm.startLocal && evForm.endLocal && new Date(evForm.endLocal) <= new Date(evForm.startLocal),
-  );
+  const adminEvDateCheck = validateEventDateRange(evForm.startLocal, evForm.endLocal);
+  const isAdminEvDateInvalid = Boolean(adminEvDateCheck.error);
 
   const saveAdminEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingEvent) return;
-    if (!evForm.startLocal || !evForm.endLocal || isAdminEvDateInvalid) {
-      setError('End date and time must be after start date and time.');
+    if (!evForm.startLocal || !evForm.endLocal || adminEvDateCheck.error) {
+      setError(adminEvDateCheck.error ?? 'End date and time must be after start date and time.');
       return;
+    }
+    if (adminEvDateCheck.warning) {
+      const ok = window.confirm(
+        `${adminEvDateCheck.warning}\n\nAre you sure you want to save this end date?`,
+      );
+      if (!ok) return;
     }
     setSavingEvent(true);
     setError(null);
@@ -1996,14 +2003,18 @@ export default function AdminPortalPage() {
                     <input
                       type="datetime-local"
                       min={evForm.startLocal || undefined}
+                      max={maxEventEndLocal(evForm.startLocal)}
                       className={`ev-input ${isAdminEvDateInvalid ? 'border-[#C62828] ring-1 ring-[#C62828]' : ''}`}
                       value={evForm.endLocal}
                       onChange={(e) => setEvForm((f) => ({ ...f, endLocal: e.target.value }))}
                       required
                     />
-                    {isAdminEvDateInvalid && (
-                      <p className="text-xs text-[#C62828] mt-1">
-                        End date and time must be after start date and time.
+                    {adminEvDateCheck.error && (
+                      <p className="text-xs text-[#C62828] mt-1">{adminEvDateCheck.error}</p>
+                    )}
+                    {!adminEvDateCheck.error && adminEvDateCheck.warning && (
+                      <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
+                        ⚠ {adminEvDateCheck.warning}
                       </p>
                     )}
                   </div>

@@ -197,6 +197,76 @@ export const ticketCategorySchema = z.object({
 });
 export type TicketCategoryInput = z.infer<typeof ticketCategorySchema>;
 
+export const MAX_EVENT_DURATION_YEARS = 50;
+export const EVENT_DURATION_WARNING_YEARS = 1;
+
+function addYearsSafe(date: Date, years: number): Date {
+  const copy = new Date(date.getTime());
+  copy.setUTCFullYear(copy.getUTCFullYear() + years);
+  return copy;
+}
+
+export function isWithinMaxEventDuration(startsAt: string, endsAt: string): boolean {
+  const start = new Date(startsAt);
+  const end = new Date(endsAt);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return false;
+  if (start.getUTCFullYear() < 1900 || start.getUTCFullYear() > 9999) return false;
+  if (end.getUTCFullYear() < 1900 || end.getUTCFullYear() > 9999) return false;
+  return end <= addYearsSafe(start, MAX_EVENT_DURATION_YEARS);
+}
+
+export function maxEventEndLocal(startLocal: string): string {
+  if (!startLocal) return '2199-12-31T23:59';
+  const match = /^(\d{4})-(\d{2}-\d{2}T\d{2}:\d{2})/.exec(startLocal);
+  if (!match) return '2199-12-31T23:59';
+  const maxYear = Math.min(9999, Number(match[1]) + MAX_EVENT_DURATION_YEARS);
+  return `${String(maxYear).padStart(4, '0')}-${match[2]}`;
+}
+
+export function validateEventDateRange(
+  startLocal: string,
+  endLocal: string,
+): { error: string | null; warning: string | null } {
+  if (!startLocal || !endLocal) return { error: null, warning: null };
+  const startYearMatch = /^(\d+)-/.exec(startLocal);
+  const endYearMatch = /^(\d+)-/.exec(endLocal);
+  if (
+    !startYearMatch ||
+    startYearMatch[1].length !== 4 ||
+    !endYearMatch ||
+    endYearMatch[1].length !== 4
+  ) {
+    return {
+      error: 'Please enter a valid 4-digit year for start and end dates.',
+      warning: null,
+    };
+  }
+  const start = new Date(startLocal);
+  const end = new Date(endLocal);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return { error: 'Please enter valid start and end dates.', warning: null };
+  }
+  if (end <= start) {
+    return {
+      error: 'End date and time must be after start date and time.',
+      warning: null,
+    };
+  }
+  if (end > addYearsSafe(start, MAX_EVENT_DURATION_YEARS)) {
+    return {
+      error: `Event end date cannot be more than ${MAX_EVENT_DURATION_YEARS} years after the start date.`,
+      warning: null,
+    };
+  }
+  if (end > addYearsSafe(start, EVENT_DURATION_WARNING_YEARS)) {
+    return {
+      error: null,
+      warning: `This event lasts more than 1 year (ends ${endLocal.replace('T', ' ')}). Please double-check the end date before continuing.`,
+    };
+  }
+  return { error: null, warning: null };
+}
+
 export const createEventSchema = z
   .object({
     title: z.string().trim().min(3, 'Use at least 3 characters').max(140),
@@ -209,6 +279,10 @@ export const createEventSchema = z
   })
   .refine((e) => new Date(e.endsAt) > new Date(e.startsAt), {
     message: 'End date and time must be after start date and time',
+    path: ['endsAt'],
+  })
+  .refine((e) => isWithinMaxEventDuration(e.startsAt, e.endsAt), {
+    message: `Event end date cannot be more than ${MAX_EVENT_DURATION_YEARS} years after the start date`,
     path: ['endsAt'],
   });
 export type CreateEventInput = z.infer<typeof createEventSchema>;
@@ -245,6 +319,10 @@ export const updateEventSchema = z
   .refine((e) => !e.startsAt || !e.endsAt || new Date(e.endsAt) > new Date(e.startsAt), {
     message: 'End date and time must be after start date and time',
     path: ['endsAt'],
+  })
+  .refine((e) => !e.startsAt || !e.endsAt || isWithinMaxEventDuration(e.startsAt, e.endsAt), {
+    message: `Event end date cannot be more than ${MAX_EVENT_DURATION_YEARS} years after the start date`,
+    path: ['endsAt'],
   });
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
 
@@ -257,6 +335,10 @@ export const sessionSchema = z
   })
   .refine((s) => new Date(s.endsAt) > new Date(s.startsAt), {
     message: 'The end must be after the start',
+    path: ['endsAt'],
+  })
+  .refine((s) => isWithinMaxEventDuration(s.startsAt, s.endsAt), {
+    message: `Session end date cannot be more than ${MAX_EVENT_DURATION_YEARS} years after the start date`,
     path: ['endsAt'],
   });
 export type SessionInput = z.infer<typeof sessionSchema>;

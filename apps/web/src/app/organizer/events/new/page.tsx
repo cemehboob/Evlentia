@@ -11,6 +11,8 @@ import {
   EVENT_CATEGORIES,
   EVENT_VISIBILITIES,
   LABELS,
+  maxEventEndLocal,
+  validateEventDateRange,
   zonedTimeToUtc,
   type DuplicateRule,
   type EventCategory,
@@ -87,9 +89,9 @@ function WizardContent() {
     }
   }, [memberships, orgId]);
 
-  const isDateRangeInvalid = Boolean(
-    startLocal && endLocal && new Date(endLocal) <= new Date(startLocal),
-  );
+  const dateCheck = validateEventDateRange(startLocal, endLocal);
+  const isDateRangeInvalid = Boolean(dateCheck.error);
+  const [longDurationConfirmed, setLongDurationConfirmed] = useState(false);
 
   const validateStep = (targetStep: number): boolean => {
     if (step === 1 && targetStep > 1 && title.trim().length < 3) {
@@ -101,9 +103,16 @@ function WizardContent() {
         setError('Please select both a start and end date and time.');
         return false;
       }
-      if (new Date(endLocal) <= new Date(startLocal)) {
-        setError('End date and time must be after start date and time.');
+      if (dateCheck.error) {
+        setError(dateCheck.error);
         return false;
+      }
+      if (dateCheck.warning && !longDurationConfirmed) {
+        const ok = window.confirm(
+          `${dateCheck.warning}\n\nAre you sure you want to continue with this end date?`,
+        );
+        if (!ok) return false;
+        setLongDurationConfirmed(true);
       }
     }
     setError(null);
@@ -119,10 +128,20 @@ function WizardContent() {
   const handleFinish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!orgId) return;
-    if (!startLocal || !endLocal || new Date(endLocal) <= new Date(startLocal)) {
+    if (!startLocal || !endLocal || dateCheck.error) {
       setStep(2);
-      setError('End date and time must be after start date and time.');
+      setError(dateCheck.error ?? 'Please select valid start and end dates.');
       return;
+    }
+    if (dateCheck.warning && !longDurationConfirmed) {
+      const ok = window.confirm(
+        `${dateCheck.warning}\n\nAre you sure you want to create this event with this end date?`,
+      );
+      if (!ok) {
+        setStep(2);
+        return;
+      }
+      setLongDurationConfirmed(true);
     }
     setSubmitting(true);
     setError(null);
@@ -333,10 +352,12 @@ function WizardContent() {
               <input
                 id="w-start"
                 type="datetime-local"
+                max="2199-12-31T23:59"
                 className="ev-input"
                 value={startLocal}
                 onChange={(e) => {
                   setStartLocal(e.target.value);
+                  setLongDurationConfirmed(false);
                   if (error) setError(null);
                 }}
                 required
@@ -350,17 +371,22 @@ function WizardContent() {
                 id="w-end"
                 type="datetime-local"
                 min={startLocal || undefined}
+                max={maxEventEndLocal(startLocal)}
                 className={`ev-input ${isDateRangeInvalid ? 'border-[#C62828] ring-1 ring-[#C62828]' : ''}`}
                 value={endLocal}
                 onChange={(e) => {
                   setEndLocal(e.target.value);
+                  setLongDurationConfirmed(false);
                   if (error) setError(null);
                 }}
                 required
               />
-              {isDateRangeInvalid && (
-                <p className="text-xs text-[#C62828] mt-1">
-                  End date and time must be after start date and time.
+              {dateCheck.error && (
+                <p className="text-xs text-[#C62828] mt-1">{dateCheck.error}</p>
+              )}
+              {!dateCheck.error && dateCheck.warning && (
+                <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
+                  ⚠ {dateCheck.warning}
                 </p>
               )}
             </div>
