@@ -1,0 +1,32 @@
+{
+  "name": "@eventora/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "generate": "prisma generate",
+    "build": "prisma generate && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "migrate:dev": "prisma migrate dev",
+    "migrate:deploy": "prisma migrate deploy",
+    "db:push": "prisma db push",
+    "reset": "prisma migrate reset --force",
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "argon2": "0.45.3",
+    "dotenv": "18.0.10",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "prisma": "7.10.1",
+    "tsx": "4.23.16",
+    "typescript": "6.0.3"
+  }
+}

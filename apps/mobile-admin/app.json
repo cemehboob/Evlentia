@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "Evlentia Admin",
+    "slug": "evlentia-admin",
+    "version": "1.0.0",
+    "scheme": "evlentia-admin",
+    "orientation": "portrait",
+    "icon": "./assets/EvlentiaLogo.png",
+    "splash": {
+      "image": "./assets/EvlentiaLogo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B2472"
+    },
+    "ios": {
+      "bundleIdentifier": "com.evlentia.admin.internal",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Evlentia Admin uses Face ID to protect administrator access."
+      }
+    },
+    "android": {
+      "package": "com.evlentia.admin.internal",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/EvlentiaLogo.png",
+        "backgroundColor": "#0B2472"
+      }
+    },
+    "plugins": ["expo-router", "expo-local-authentication", "expo-secure-store", "expo-notifications"]
+  }
+}

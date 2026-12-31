@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Evlentia",
+    "slug": "evlentia-attendee",
+    "version": "1.0.0",
+    "scheme": "evlentia",
+    "orientation": "portrait",
+    "icon": "./assets/EvlentiaLogo.png",
+    "splash": {
+      "image": "./assets/EvlentiaLogo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B2472"
+    },
+    "ios": {
+      "bundleIdentifier": "com.evlentia.attendee",
+      "supportsTablet": true,
+      "associatedDomains": ["applinks:evlentia.com"]
+    },
+    "android": {
+      "package": "com.evlentia.attendee",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/EvlentiaLogo.png",
+        "backgroundColor": "#0B2472"
+      }
+    },
+    "plugins": ["expo-router", "expo-secure-store", "expo-notifications"]
+  }
+}

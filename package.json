@@ -1,0 +1,30 @@
+{
+  "name": "evlentia",
+  "private": true,
+  "description": "Evlentia — One Platform. Every Event.",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --parallel",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "db:generate": "pnpm --filter @eventora/db generate",
+    "db:migrate": "pnpm --filter @eventora/db migrate:dev",
+    "db:deploy": "pnpm --filter @eventora/db migrate:deploy",
+    "db:push": "pnpm --filter @eventora/db db:push",
+    "db:check-parity": "./scripts/check-schema-parity.sh",
+    "db:seed": "pnpm --filter @eventora/db seed",
+    "db:reset": "pnpm --filter @eventora/db reset",
+    "start:all": "./scripts/evlentia.sh start",
+    "stop:all": "./scripts/evlentia.sh stop",
+    "status:all": "./scripts/evlentia.sh status"
+  },
+  "devDependencies": {
+    "turbo": "2.11.17",
+    "typescript": "6.0.3"
+  }
+}

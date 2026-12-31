@@ -1,0 +1,642 @@
+generator client {
+  provider = "prisma-client"
+  output = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Tenant root
+model Organization {
+  id String @id @default(uuid())
+  name String
+  slug String @unique
+  country String
+  currency String
+  status String
+  payoutMode String
+  taxId String?
+  createdAt DateTime @default(now())
+  membership_organizationId Membership[] @relation("Membership_organizationId")
+  event_organizationId Event[] @relation("Event_organizationId")
+  auditLog_organizationId AuditLog[] @relation("AuditLog_organizationId")
+  order_organizationId Order[] @relation("Order_organizationId")
+  payout_organizationId Payout[] @relation("Payout_organizationId")
+  ledgerEntry_organizationId LedgerEntry[] @relation("LedgerEntry_organizationId")
+  messageTemplate_organizationId MessageTemplate[] @relation("MessageTemplate_organizationId")
+  suppression_organizationId Suppression[] @relation("Suppression_organizationId")
+  paymentAccount_organizationId PaymentAccount[] @relation("PaymentAccount_organizationId")
+  taxRate_organizationId TaxRate[] @relation("TaxRate_organizationId")
+}
+
+/// Login identity
+model User {
+  id String @id @default(uuid())
+  email String @unique
+  mobile String?
+  passwordHash String
+  mfaEnabled Boolean
+  emailVerifiedAt DateTime?
+  mobileVerifiedAt DateTime?
+  isSuperAdmin Boolean
+  createdAt DateTime @default(now())
+  membership_userId Membership[] @relation("Membership_userId")
+  eventStaff_userId EventStaff[] @relation("EventStaff_userId")
+  auditLog_actorId AuditLog[] @relation("AuditLog_actorId")
+  attendee_userId Attendee[] @relation("Attendee_userId")
+  order_buyerId Order[] @relation("Order_buyerId")
+  promoterLink_userId PromoterLink[] @relation("PromoterLink_userId")
+  payout_approvedById Payout[] @relation("Payout_approvedById")
+}
+
+/// User role in a tenant
+model Membership {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("Membership_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  userId String
+  user User @relation("Membership_userId", fields: [userId], references: [id])
+  @@index([userId])
+  role String
+  createdAt DateTime @default(now())
+  @@unique([organizationId, userId])
+}
+
+/// Managers, gate staff, PIN access
+model EventStaff {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("EventStaff_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  userId String?
+  user User? @relation("EventStaff_userId", fields: [userId], references: [id])
+  @@index([userId])
+  role String
+  pinHash String?
+  gateId String?
+  gate Gate? @relation("EventStaff_gateId", fields: [gateId], references: [id])
+  @@index([gateId])
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+  scanDevice_staffId ScanDevice[] @relation("ScanDevice_staffId")
+}
+
+/// Event and feature toggles
+model Event {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("Event_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  title String
+  slug String @unique
+  description String?
+  category String
+  visibility String
+  status String
+  timezone String
+  currency String
+  startsAt DateTime
+  endsAt DateTime
+  capacity Int?
+  venueName String?
+  latitude Float?
+  longitude Float?
+  onlineUrl String?
+  accessPasswordHash String?
+  bannerKey String?
+  settings Json
+  createdAt DateTime @default(now())
+  eventStaff_eventId EventStaff[] @relation("EventStaff_eventId")
+  eventSession_eventId EventSession[] @relation("EventSession_eventId")
+  customField_eventId CustomField[] @relation("CustomField_eventId")
+  gate_eventId Gate[] @relation("Gate_eventId")
+  ticketCategory_eventId TicketCategory[] @relation("TicketCategory_eventId")
+  attendee_eventId Attendee[] @relation("Attendee_eventId")
+  ticket_eventId Ticket[] @relation("Ticket_eventId")
+  ticketDesign_eventId TicketDesign[] @relation("TicketDesign_eventId")
+  scanDevice_eventId ScanDevice[] @relation("ScanDevice_eventId")
+  guestMessage_eventId GuestMessage[] @relation("GuestMessage_eventId")
+  draw_eventId Draw[] @relation("Draw_eventId")
+  order_eventId Order[] @relation("Order_eventId")
+  coupon_eventId Coupon[] @relation("Coupon_eventId")
+  promoterLink_eventId PromoterLink[] @relation("PromoterLink_eventId")
+  campaign_eventId Campaign[] @relation("Campaign_eventId")
+}
+
+/// Day or time slot
+model EventSession {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("EventSession_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  name String
+  startsAt DateTime
+  endsAt DateTime
+  capacity Int?
+  createdAt DateTime @default(now())
+  categorySession_sessionId CategorySession[] @relation("CategorySession_sessionId")
+  checkIn_sessionId CheckIn[] @relation("CheckIn_sessionId")
+}
+
+/// Registration question
+model CustomField {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("CustomField_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  label String
+  type String
+  required Boolean
+  options Json?
+  position Int
+  createdAt DateTime @default(now())
+}
+
+/// Entry point
+model Gate {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("Gate_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  name String
+  offlineAllowed Boolean
+  createdAt DateTime @default(now())
+  eventStaff_gateId EventStaff[] @relation("EventStaff_gateId")
+  checkIn_gateId CheckIn[] @relation("CheckIn_gateId")
+}
+
+/// Append-only
+model AuditLog {
+  id String @id @default(uuid())
+  organizationId String?
+  organization Organization? @relation("AuditLog_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  actorId String?
+  actor User? @relation("AuditLog_actorId", fields: [actorId], references: [id])
+  @@index([actorId])
+  action String
+  entity String
+  entityId String
+  data Json?
+  createdAt DateTime @default(now())
+}
+
+/// Price tier
+model TicketCategory {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("TicketCategory_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  name String
+  priceMinor Int
+  capacity Int
+  sold Int
+  held Int
+  admitCount Int
+  audience String?
+  saleStartsAt DateTime?
+  saleEndsAt DateTime?
+  maxPerOrder Int
+  createdAt DateTime @default(now())
+  categorySession_categoryId CategorySession[] @relation("CategorySession_categoryId")
+  ticket_categoryId Ticket[] @relation("Ticket_categoryId")
+  orderItem_categoryId OrderItem[] @relation("OrderItem_categoryId")
+}
+
+/// Sessions a category admits
+model CategorySession {
+  id String @id @default(uuid())
+  categoryId String
+  category TicketCategory @relation("CategorySession_categoryId", fields: [categoryId], references: [id])
+  @@index([categoryId])
+  sessionId String
+  session EventSession @relation("CategorySession_sessionId", fields: [sessionId], references: [id])
+  @@index([sessionId])
+  createdAt DateTime @default(now())
+  @@unique([categoryId, sessionId])
+}
+
+/// Person registered for an event
+model Attendee {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("Attendee_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  userId String?
+  user User? @relation("Attendee_userId", fields: [userId], references: [id])
+  @@index([userId])
+  name String
+  email String?
+  mobile String?
+  answers Json?
+  consentAt DateTime?
+  createdAt DateTime @default(now())
+  ticket_attendeeId Ticket[] @relation("Ticket_attendeeId")
+}
+
+/// Admission right
+model Ticket {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("Ticket_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  categoryId String
+  category TicketCategory @relation("Ticket_categoryId", fields: [categoryId], references: [id])
+  @@index([categoryId])
+  attendeeId String
+  attendee Attendee @relation("Ticket_attendeeId", fields: [attendeeId], references: [id])
+  @@index([attendeeId])
+  orderItemId String?
+  orderItem OrderItem? @relation("Ticket_orderItemId", fields: [orderItemId], references: [id])
+  @@index([orderItemId])
+  designId String?
+  design TicketDesign? @relation("Ticket_designId", fields: [designId], references: [id])
+  @@index([designId])
+  serial String
+  admitCount Int
+  reentryPolicy String
+  mode String
+  status String
+  seatLabel String?
+  createdAt DateTime @default(now())
+  ticketCredential_ticketId TicketCredential[] @relation("TicketCredential_ticketId")
+  checkIn_ticketId CheckIn[] @relation("CheckIn_ticketId")
+  guestMessage_ticketId GuestMessage[] @relation("GuestMessage_ticketId")
+  drawWinner_ticketId DrawWinner[] @relation("DrawWinner_ticketId")
+  delivery_ticketId Delivery[] @relation("Delivery_ticketId")
+  @@unique([eventId, serial])
+}
+
+/// Signed QR credential
+model TicketCredential {
+  id String @id @default(uuid())
+  ticketId String
+  ticket Ticket @relation("TicketCredential_ticketId", fields: [ticketId], references: [id])
+  @@index([ticketId])
+  tokenHash String @unique
+  version Int
+  revokedAt DateTime?
+  deviceKey String?
+  createdAt DateTime @default(now())
+}
+
+/// Designer output
+model TicketDesign {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("TicketDesign_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  name String
+  layout String
+  canvas Json
+  backgroundKey String?
+  createdAt DateTime @default(now())
+  ticket_designId Ticket[] @relation("Ticket_designId")
+}
+
+/// Registered scanner
+model ScanDevice {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("ScanDevice_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  staffId String
+  staff EventStaff @relation("ScanDevice_staffId", fields: [staffId], references: [id])
+  @@index([staffId])
+  name String
+  lastSyncAt DateTime?
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  checkIn_deviceId CheckIn[] @relation("CheckIn_deviceId")
+}
+
+/// Append-only scan log
+model CheckIn {
+  id String @id @default(uuid())
+  ticketId String
+  ticket Ticket @relation("CheckIn_ticketId", fields: [ticketId], references: [id])
+  @@index([ticketId])
+  sessionId String
+  session EventSession @relation("CheckIn_sessionId", fields: [sessionId], references: [id])
+  @@index([sessionId])
+  gateId String?
+  gate Gate? @relation("CheckIn_gateId", fields: [gateId], references: [id])
+  @@index([gateId])
+  deviceId String
+  device ScanDevice @relation("CheckIn_deviceId", fields: [deviceId], references: [id])
+  @@index([deviceId])
+  direction String
+  result String
+  clientScanId String @unique
+  offline Boolean
+  conflict Boolean
+  scannedAt DateTime
+  createdAt DateTime @default(now())
+}
+
+/// Big-screen shoutout
+model GuestMessage {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("GuestMessage_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  ticketId String
+  ticket Ticket @relation("GuestMessage_ticketId", fields: [ticketId], references: [id])
+  @@index([ticketId])
+  body String
+  status String
+  pinned Boolean
+  createdAt DateTime @default(now())
+}
+
+/// Raffle draw
+model Draw {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("Draw_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  seedHash String
+  seed String?
+  entrantHash String
+  drawnAt DateTime?
+  createdAt DateTime @default(now())
+  drawWinner_drawId DrawWinner[] @relation("DrawWinner_drawId")
+}
+
+/// Winner
+model DrawWinner {
+  id String @id @default(uuid())
+  drawId String
+  draw Draw @relation("DrawWinner_drawId", fields: [drawId], references: [id])
+  @@index([drawId])
+  ticketId String
+  ticket Ticket @relation("DrawWinner_ticketId", fields: [ticketId], references: [id])
+  @@index([ticketId])
+  rank Int
+  createdAt DateTime @default(now())
+  @@unique([drawId, rank])
+}
+
+/// Checkout
+model Order {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("Order_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  eventId String
+  event Event @relation("Order_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  buyerId String?
+  buyer User? @relation("Order_buyerId", fields: [buyerId], references: [id])
+  @@index([buyerId])
+  promoterLinkId String?
+  promoterLink PromoterLink? @relation("Order_promoterLinkId", fields: [promoterLinkId], references: [id])
+  @@index([promoterLinkId])
+  couponId String?
+  coupon Coupon? @relation("Order_couponId", fields: [couponId], references: [id])
+  @@index([couponId])
+  status String
+  currency String
+  subtotalMinor Int
+  discountMinor Int
+  taxMinor Int
+  feeMinor Int
+  totalMinor Int
+  holdExpiresAt DateTime?
+  idempotencyKey String @unique
+  createdAt DateTime @default(now())
+  orderItem_orderId OrderItem[] @relation("OrderItem_orderId")
+  payment_orderId Payment[] @relation("Payment_orderId")
+  commissionEntry_orderId CommissionEntry[] @relation("CommissionEntry_orderId")
+}
+
+/// Line
+model OrderItem {
+  id String @id @default(uuid())
+  orderId String
+  order Order @relation("OrderItem_orderId", fields: [orderId], references: [id])
+  @@index([orderId])
+  categoryId String
+  category TicketCategory @relation("OrderItem_categoryId", fields: [categoryId], references: [id])
+  @@index([categoryId])
+  quantity Int
+  unitPriceMinor Int
+  createdAt DateTime @default(now())
+  ticket_orderItemId Ticket[] @relation("Ticket_orderItemId")
+}
+
+/// Gateway payment
+model Payment {
+  id String @id @default(uuid())
+  orderId String
+  order Order @relation("Payment_orderId", fields: [orderId], references: [id])
+  @@index([orderId])
+  provider String
+  providerRef String @unique
+  status String
+  amountMinor Int
+  createdAt DateTime @default(now())
+  refund_paymentId Refund[] @relation("Refund_paymentId")
+}
+
+/// Full or partial
+model Refund {
+  id String @id @default(uuid())
+  paymentId String
+  payment Payment @relation("Refund_paymentId", fields: [paymentId], references: [id])
+  @@index([paymentId])
+  amountMinor Int
+  status String
+  reason String?
+  providerRef String?
+  createdAt DateTime @default(now())
+}
+
+/// Idempotent inbox
+model WebhookEvent {
+  id String @id @default(uuid())
+  provider String
+  externalId String @unique
+  payload Json
+  processedAt DateTime?
+  createdAt DateTime @default(now())
+}
+
+/// Discount
+model Coupon {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("Coupon_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  code String
+  type String
+  value Int
+  maxUses Int?
+  used Int
+  startsAt DateTime?
+  expiresAt DateTime?
+  active Boolean
+  createdAt DateTime @default(now())
+  order_couponId Order[] @relation("Order_couponId")
+  @@unique([eventId, code])
+}
+
+/// Referral link
+model PromoterLink {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("PromoterLink_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  userId String
+  user User @relation("PromoterLink_userId", fields: [userId], references: [id])
+  @@index([userId])
+  code String @unique
+  commissionBps Int
+  target Int?
+  allocation Int?
+  createdAt DateTime @default(now())
+  order_promoterLinkId Order[] @relation("Order_promoterLinkId")
+  commissionEntry_promoterLinkId CommissionEntry[] @relation("CommissionEntry_promoterLinkId")
+}
+
+/// Append-only
+model CommissionEntry {
+  id String @id @default(uuid())
+  promoterLinkId String
+  promoterLink PromoterLink @relation("CommissionEntry_promoterLinkId", fields: [promoterLinkId], references: [id])
+  @@index([promoterLinkId])
+  orderId String
+  order Order @relation("CommissionEntry_orderId", fields: [orderId], references: [id])
+  @@index([orderId])
+  amountMinor Int
+  type String
+  payoutId String?
+  payout Payout? @relation("CommissionEntry_payoutId", fields: [payoutId], references: [id])
+  @@index([payoutId])
+  createdAt DateTime @default(now())
+}
+
+/// Settlement or commission
+model Payout {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("Payout_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  payeeType String
+  currency String
+  amountMinor Int
+  status String
+  approvedById String?
+  approvedBy User? @relation("Payout_approvedById", fields: [approvedById], references: [id])
+  @@index([approvedById])
+  createdAt DateTime @default(now())
+  commissionEntry_payoutId CommissionEntry[] @relation("CommissionEntry_payoutId")
+}
+
+/// Credits and fees, append-only
+model LedgerEntry {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("LedgerEntry_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  type String
+  credits Int
+  currency String?
+  amountMinor Int
+  reference String
+  createdAt DateTime @default(now())
+}
+
+/// Email or WhatsApp
+model MessageTemplate {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("MessageTemplate_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  channel String
+  name String
+  body String
+  providerStatus String?
+  createdAt DateTime @default(now())
+  campaign_templateId Campaign[] @relation("Campaign_templateId")
+  delivery_templateId Delivery[] @relation("Delivery_templateId")
+}
+
+/// Bulk send
+model Campaign {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation("Campaign_eventId", fields: [eventId], references: [id])
+  @@index([eventId])
+  templateId String
+  template MessageTemplate @relation("Campaign_templateId", fields: [templateId], references: [id])
+  @@index([templateId])
+  segment Json
+  scheduledAt DateTime?
+  status String
+  createdAt DateTime @default(now())
+  delivery_campaignId Delivery[] @relation("Delivery_campaignId")
+}
+
+/// One message
+model Delivery {
+  id String @id @default(uuid())
+  campaignId String?
+  campaign Campaign? @relation("Delivery_campaignId", fields: [campaignId], references: [id])
+  @@index([campaignId])
+  ticketId String?
+  ticket Ticket? @relation("Delivery_ticketId", fields: [ticketId], references: [id])
+  @@index([ticketId])
+  templateId String
+  template MessageTemplate @relation("Delivery_templateId", fields: [templateId], references: [id])
+  @@index([templateId])
+  channel String
+  recipient String
+  status String
+  dedupeKey String @unique
+  providerRef String?
+  createdAt DateTime @default(now())
+}
+
+/// Opt-outs and bounces
+model Suppression {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("Suppression_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  channel String
+  recipient String
+  reason String
+  createdAt DateTime @default(now())
+  @@unique([organizationId, channel, recipient])
+}
+
+/// Organizer gateway account
+model PaymentAccount {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("PaymentAccount_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  provider String
+  country String
+  externalRef String
+  status String
+  createdAt DateTime @default(now())
+}
+
+/// Configurable tax rule
+model TaxRate {
+  id String @id @default(uuid())
+  organizationId String
+  organization Organization @relation("TaxRate_organizationId", fields: [organizationId], references: [id])
+  @@index([organizationId])
+  country String
+  region String?
+  name String
+  rateBps Int
+  inclusive Boolean
+  active Boolean
+  createdAt DateTime @default(now())
+}

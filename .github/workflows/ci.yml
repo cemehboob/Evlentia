@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: eventora
+          POSTGRES_PASSWORD: eventora_ci_password
+          POSTGRES_DB: eventora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://eventora:eventora_ci_password@localhost:5432/eventora_test
+      TEST_DATABASE_URL: postgresql://eventora:eventora_ci_password@localhost:5432/eventora_test
+      AUTH_TOKEN_SECRET: ci-test-secret-key-at-least-32-characters-long
+      MFA_ENCRYPTION_KEY: ci-test-mfa-key-at-least-32-characters-long
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@12.30.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:check-parity
+      - run: pnpm db:generate
+      - run: pnpm db:deploy
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm audit --audit-level=high || true

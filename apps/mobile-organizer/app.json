@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Evlentia Organizer",
+    "slug": "evlentia-organizer",
+    "version": "1.0.0",
+    "scheme": "evlentia-organizer",
+    "orientation": "portrait",
+    "icon": "./assets/EvlentiaLogo.png",
+    "splash": {
+      "image": "./assets/EvlentiaLogo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B2472"
+    },
+    "ios": {
+      "bundleIdentifier": "com.evlentia.organizer",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Evlentia Organizer uses the camera to scan attendee QR passes at event gates."
+      }
+    },
+    "android": {
+      "package": "com.evlentia.organizer",
+      "permissions": ["CAMERA"],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/EvlentiaLogo.png",
+        "backgroundColor": "#0B2472"
+      }
+    },
+    "plugins": ["expo-router", "expo-camera", "expo-secure-store", "expo-notifications"]
+  }
+}

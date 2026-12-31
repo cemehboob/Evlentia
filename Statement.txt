@@ -1,0 +1,12 @@
+EVLENTIA
+One Platform. Every Event.
+
+
+
+pnpm --filter @eventora/api start
+pnpm --filter @eventora/web dev    # http://localhost:3000
+pnpm --filter @eventora/admin dev  # http://localhost:3001
+
+Role						Portal URL				Email				Password	
+Super Administrator				http://localhost:3001			admin@evlentia.local		ChangeMe!Admin2027	Prompts to enrol TOTP MFA (scan QR 																		with Google Authenticator / Authy / 																		1Password) on first login.
+Demo Organizer (OWNER of Demo Events Co.)	http://localhost:3000/auth/login	organizer@demo.evlentia.local	DemoOrganizer2027	Pre-seeded with [Demo] Global Product Summit 2027.

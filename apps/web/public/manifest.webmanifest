@@ -1,0 +1,16 @@
+{
+  "name": "Evlentia",
+  "short_name": "Evlentia",
+  "description": "One Platform. Every Event.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F7FC",
+  "theme_color": "#0B2472",
+  "icons": [
+    {
+      "src": "/EvlentiaLogo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

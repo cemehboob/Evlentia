@@ -1,0 +1,23 @@
+node_modules/
+dist/
+dist-test/
+.next/
+.turbo/
+generated/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.data/
+.DS_Store
+playwright-report/
+test-results/
+next-env.d.ts
+login details.txt
+Logos/
+.expo/
+*.log
+*.pem
+*.key
+

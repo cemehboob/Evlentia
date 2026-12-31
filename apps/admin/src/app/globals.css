@@ -1,0 +1,91 @@
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --ev-navy: #0B2472;
+  --ev-ink: #0B2472;
+  --ev-blue: #0A6CF0;
+  --ev-purple: #6D1FD1;
+  --ev-orange: #FF9A00;
+  --ev-success: #12945A;
+  --ev-danger: #C62828;
+  --ev-surface: #F5F7FC;
+  --ev-card: #FFFFFF;
+  --ev-border: #DCE3F2;
+  --ev-muted: #526085;
+}
+
+:root[data-theme="dark"] {
+  --ev-ink: #F2F5FC;
+  --ev-surface: #0B1224;
+  --ev-card: #121C36;
+  --ev-border: #23335A;
+  --ev-muted: #A9B7DA;
+}
+
+:root[data-density="compact"] .ev-card {
+  border-radius: 8px;
+}
+
+:root[data-density="spacious"] .ev-card {
+  border-radius: 18px;
+}
+
+html, body {
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
+body {
+  background-color: var(--ev-surface);
+  color: var(--ev-ink);
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+h1, h2, h3 {
+  font-family: 'Poppins', 'Inter', system-ui, sans-serif;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ev-blue);
+  outline-offset: 2px;
+}
+
+.ev-card {
+  background: var(--ev-card);
+  border: 1px solid var(--ev-border);
+  border-radius: 12px;
+}
+
+.ev-btn-primary {
+  background: var(--ev-blue);
+  color: #FFFFFF;
+  min-height: 44px;
+  border-radius: 10px;
+  font-weight: 600;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ev-btn-secondary {
+  border: 1px solid var(--ev-border);
+  min-height: 44px;
+  border-radius: 10px;
+  font-weight: 600;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ev-input {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--ev-border);
+  background: #FFFFFF;
+  padding: 8px 12px;
+  font-size: 0.9rem;
+}

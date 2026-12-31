@@ -1,0 +1,23 @@
+{
+  "name": "@eventora/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json && node --enable-source-maps --watch-path=dist dist/main.js & tsc -p tsconfig.json --watch --preserveWatchOutput",
+    "start": "node --enable-source-maps dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@eventora/adapters": "workspace:*",
+    "@eventora/contracts": "workspace:*",
+    "@eventora/db": "workspace:*",
+    "dotenv": "18.0.10",
+    "pg-boss": "12.43.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,1508 @@
+// Evlentia schema — based on files/schema_v2.prisma.
+// Phase 1 models use enums (as required by the architecture document).
+// Phase 2–5 models are kept as supplied and are converted to enums in
+// the first migration of their own phase.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ───────────────────────────── Enums (Phase 1) ─────────────────────────────
+
+enum PlatformRole {
+  NONE
+  SUPPORT
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum OrgStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum PayoutMode {
+  ORGANIZER_GATEWAY
+  PLATFORM_COLLECTION
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MANAGER
+  PROMOTER
+}
+
+enum EventStaffRole {
+  MANAGER
+  GATE
+}
+
+enum EventCategory {
+  CORPORATE
+  CONCERT
+  WEDDING
+  EDUCATION
+  SPORTS
+  EXHIBITION
+  COMMUNITY
+  OTHER
+}
+
+enum EventVisibility {
+  PRIVATE
+  PUBLIC
+  INVITATION_ONLY
+  PASSWORD
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  SALES_OPEN
+  SOLD_OUT
+  POSTPONED
+  CANCELLED
+  COMPLETED
+}
+
+enum ModerationStatus {
+  OK
+  SUSPENDED
+}
+
+enum CustomFieldType {
+  TEXT
+  TEXTAREA
+  EMAIL
+  PHONE
+  NUMBER
+  DATE
+  SELECT
+  MULTISELECT
+  CHECKBOX
+  COUNTRY
+}
+
+enum AttendeeStatus {
+  REGISTERED
+  CANCELLED
+}
+
+enum CodePurpose {
+  EMAIL_VERIFY
+  MOBILE_VERIFY
+  PASSWORD_RESET
+  MFA_CHALLENGE
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum SessionAudience {
+  WEB
+  ADMIN
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+/// Tenant root
+model Organization {
+  id                 String             @id @default(uuid())
+  name               String
+  slug               String             @unique
+  country            String // ISO 3166-1 alpha-2
+  currency           String // ISO 4217
+  status             OrgStatus          @default(ACTIVE)
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  verificationData   Json?
+  verificationNote   String?
+  verifiedAt         DateTime?
+  payoutMode         PayoutMode         @default(ORGANIZER_GATEWAY)
+  taxId              String?
+  contactEmail       String?
+  contactPhone       String? // E.164
+  website            String?
+  logoKey            String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  memberships     Membership[]
+  events          Event[]
+  auditLogs       AuditLog[]
+  orders          Order[]
+  payouts         Payout[]
+  ledgerEntries   LedgerEntry[]
+  templates       MessageTemplate[]
+  suppressions    Suppression[]
+  paymentAccounts PaymentAccount[]
+  taxRates        TaxRate[]
+}
+
+/// Login identity
+model User {
+  id               String       @id @default(uuid())
+  name             String
+  email            String       @unique // stored lower-case
+  mobile           String? // E.164
+  passwordHash     String
+  status           UserStatus   @default(ACTIVE)
+  platformRole     PlatformRole @default(NONE)
+  mfaEnabled       Boolean      @default(false)
+  mfaSecret        String? // AES-256-GCM encrypted TOTP secret
+  emailVerifiedAt    DateTime?
+  mobileVerifiedAt   DateTime?
+  preferredLocale    String       @default("en")
+  displayPreferences Json?
+  lastLoginAt        DateTime?
+  failedLogins     Int          @default(0)
+  lockedUntil      DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  memberships       Membership[]
+  eventStaff        EventStaff[]
+  auditLogs         AuditLog[]
+  attendees         Attendee[]
+  orders            Order[]
+  promoterLinks     PromoterLink[]
+  approvedPayouts   Payout[]
+  sessions          Session[]
+  verificationCodes VerificationCode[]
+  reports           ModerationReport[] @relation("ReportReporter")
+  resolvedReports   ModerationReport[] @relation("ReportResolver")
+}
+
+/// Login session with rotating refresh token
+model Session {
+  id               String          @id @default(uuid())
+  userId           String
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  audience         SessionAudience @default(WEB)
+  refreshTokenHash String          @unique
+  previousHash     String? // detects refresh-token reuse
+  userAgent        String?
+  ip               String?
+  mfaVerified      Boolean         @default(false)
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  lastUsedAt       DateTime        @default(now())
+  createdAt        DateTime        @default(now())
+
+  @@index([userId])
+}
+
+/// One-time codes (OTP, password reset, MFA challenges)
+model VerificationCode {
+  id        String      @id @default(uuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   CodePurpose
+  target    String // e-mail or E.164 number the code was sent to
+  codeHash  String
+  attempts  Int         @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime    @default(now())
+
+  @@index([userId, purpose])
+}
+
+/// User role in a tenant
+model Membership {
+  id             String         @id @default(uuid())
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id])
+  userId         String
+  user           User           @relation(fields: [userId], references: [id])
+  role           MembershipRole
+  createdAt      DateTime       @default(now())
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+/// Managers, gate staff, PIN access
+model EventStaff {
+  id        String         @id @default(uuid())
+  eventId   String
+  event     Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?          @relation(fields: [userId], references: [id])
+  role      EventStaffRole
+  pinHash   String?
+  gateId    String?
+  gate      Gate?          @relation(fields: [gateId], references: [id])
+  expiresAt DateTime?
+  createdAt DateTime       @default(now())
+
+  scanDevices ScanDevice[]
+
+  @@index([eventId])
+  @@index([userId])
+  @@index([gateId])
+}
+
+// ───────────────────────────── Events ─────────────────────────────
+
+/// Event and feature toggles
+model Event {
+  id                 String           @id @default(uuid())
+  organizationId     String
+  organization       Organization     @relation(fields: [organizationId], references: [id])
+  title              String
+  slug               String           @unique
+  summary            String?
+  description        String?
+  category           EventCategory
+  visibility         EventVisibility  @default(PRIVATE)
+  status             EventStatus      @default(DRAFT)
+  moderationStatus   ModerationStatus @default(OK)
+  moderationNote     String?
+  timezone           String // IANA zone
+  currency           String // ISO 4217
+  startsAt           DateTime
+  endsAt             DateTime
+  capacity           Int?
+  venueName          String?
+  addressLine        String?
+  city               String?
+  region             String?
+  postalCode         String?
+  country            String? // ISO 3166-1 alpha-2
+  latitude           Float?
+  longitude          Float?
+  onlineUrl          String?
+  accessPasswordHash String?
+  bannerKey          String?
+  policies           String?
+  refundPolicy       String?
+  translations       Json?
+  seoTitle           String?
+  seoDescription     String?
+  postponedFrom      DateTime?
+  cancelledReason    String?
+  publishedAt        DateTime?
+  settings           Json             @default("{}")
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  staff            EventStaff[]
+  sessions         EventSession[]
+  customFields     CustomField[]
+  gates            Gate[]
+  ticketCategories TicketCategory[]
+  attendees        Attendee[]
+  tickets          Ticket[]
+  ticketDesigns    TicketDesign[]
+  scanDevices      ScanDevice[]
+  guestMessages    GuestMessage[]
+  draws            Draw[]
+  orders           Order[]
+  coupons          Coupon[]
+  promoterLinks    PromoterLink[]
+  campaigns        Campaign[]
+  reports          ModerationReport[]
+
+  @@index([organizationId])
+  @@index([status, visibility, startsAt])
+}
+
+/// Day or time slot
+model EventSession {
+  id        String   @id @default(uuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name      String
+  startsAt  DateTime
+  endsAt    DateTime
+  capacity  Int?
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  categorySessions CategorySession[]
+  checkIns         CheckIn[]
+  registrations    Registration[]
+
+  @@index([eventId])
+}
+
+/// Registration question
+model CustomField {
+  id        String          @id @default(uuid())
+  eventId   String
+  event     Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  label     String
+  type      CustomFieldType
+  required  Boolean         @default(false)
+  options   Json?
+  position  Int
+  createdAt DateTime        @default(now())
+
+  @@index([eventId])
+}
+
+/// Entry point
+model Gate {
+  id             String   @id @default(uuid())
+  eventId        String
+  event          Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name           String
+  offlineAllowed Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  staff    EventStaff[]
+  checkIns CheckIn[]
+
+  @@index([eventId])
+}
+
+/// Append-only (enforced by a database trigger)
+model AuditLog {
+  id             String        @id @default(uuid())
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  actorId        String?
+  actor          User?         @relation(fields: [actorId], references: [id])
+  action         String
+  entity         String
+  entityId       String
+  data           Json?
+  ip             String?
+  userAgent      String?
+  createdAt      DateTime      @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([actorId])
+  @@index([entity, entityId])
+}
+
+/// Person registered for an event
+model Attendee {
+  id        String         @id @default(uuid())
+  eventId   String
+  event     Event          @relation(fields: [eventId], references: [id])
+  userId    String?
+  user      User?          @relation(fields: [userId], references: [id])
+  reference String         @unique
+  name      String
+  email     String?
+  mobile    String?
+  answers   Json?
+  status    AttendeeStatus @default(REGISTERED)
+  consentAt DateTime?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  registrations Registration[]
+  tickets       Ticket[]
+
+  @@index([eventId, status])
+  @@index([eventId, email])
+  @@index([eventId, mobile])
+  @@index([userId])
+}
+
+/// Attendee registration for one session (free registration, Phase 1)
+model Registration {
+  id         String       @id @default(uuid())
+  attendeeId String
+  attendee   Attendee     @relation(fields: [attendeeId], references: [id], onDelete: Cascade)
+  sessionId  String
+  session    EventSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  createdAt  DateTime     @default(now())
+
+  @@unique([attendeeId, sessionId])
+  @@index([sessionId])
+}
+
+// ───────────────────────────── Platform (admin) ─────────────────────────────
+
+/// Key/value platform configuration (countries, currencies, channels…)
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model FeatureFlag {
+  key         String   @id
+  description String?
+  enabled     Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+}
+
+model Announcement {
+  id        String    @id @default(uuid())
+  title     String
+  body      String
+  audience  String    @default("all") // all | organizers | attendees
+  active    Boolean   @default(true)
+  startsAt  DateTime?
+  endsAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model ModerationReport {
+  id           String       @id @default(uuid())
+  eventId      String
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  reporterId   String?
+  reporter     User?        @relation("ReportReporter", fields: [reporterId], references: [id])
+  email        String?
+  reason       String
+  details      String?
+  status       ReportStatus @default(OPEN)
+  resolvedById String?
+  resolvedBy   User?        @relation("ReportResolver", fields: [resolvedById], references: [id])
+  resolution   String?
+  createdAt    DateTime     @default(now())
+  resolvedAt   DateTime?
+
+  @@index([status, createdAt])
+}
+
+/// Messages captured by sandbox adapters (labelled, never real delivery)
+model SandboxMessage {
+  id          String   @id @default(uuid())
+  channel     String // email | sms | whatsapp
+  recipient   String
+  subject     String?
+  body        String
+  attachments Json?
+  createdAt   DateTime @default(now())
+
+  @@index([recipient, createdAt])
+}
+
+// ──────────────────── Phase 2–5 models (as supplied in schema_v2) ────────────────────
+
+/// Price tier
+model TicketCategory {
+  id           String    @id @default(uuid())
+  eventId      String
+  event        Event     @relation(fields: [eventId], references: [id])
+  name         String
+  priceMinor   Int
+  capacity     Int
+  sold         Int
+  held         Int
+  admitCount   Int
+  audience     String?
+  saleStartsAt DateTime?
+  saleEndsAt   DateTime?
+  maxPerOrder  Int
+  createdAt    DateTime  @default(now())
+
+  categorySessions CategorySession[]
+  tickets          Ticket[]
+  orderItems       OrderItem[]
+
+  @@index([eventId])
+}
+
+/// Sessions a category admits
+model CategorySession {
+  id         String         @id @default(uuid())
+  categoryId String
+  category   TicketCategory @relation(fields: [categoryId], references: [id])
+  sessionId  String
+  session    EventSession   @relation(fields: [sessionId], references: [id])
+  createdAt  DateTime       @default(now())
+
+  @@unique([categoryId, sessionId])
+  @@index([sessionId])
+}
+
+/// Admission right
+model Ticket {
+  id            String        @id @default(uuid())
+  eventId       String
+  event         Event         @relation(fields: [eventId], references: [id])
+  categoryId    String
+  category      TicketCategory @relation(fields: [categoryId], references: [id])
+  attendeeId    String
+  attendee      Attendee      @relation(fields: [attendeeId], references: [id])
+  orderItemId   String?
+  orderItem     OrderItem?    @relation(fields: [orderItemId], references: [id])
+  designId      String?
+  design        TicketDesign? @relation(fields: [designId], references: [id])
+  serial        String
+  admitCount    Int
+  reentryPolicy String
+  mode          String
+  status        String
+  seatLabel     String?
+  createdAt     DateTime      @default(now())
+
+  credentials   TicketCredential[]
+  checkIns      CheckIn[]
+  guestMessages GuestMessage[]
+  drawWinners   DrawWinner[]
+  deliveries    Delivery[]
+
+  @@unique([eventId, serial])
+  @@index([categoryId])
+  @@index([attendeeId])
+  @@index([orderItemId])
+  @@index([designId])
+}
+
+/// Signed QR credential
+model TicketCredential {
+  id        String    @id @default(uuid())
+  ticketId  String
+  ticket    Ticket    @relation(fields: [ticketId], references: [id])
+  tokenHash String    @unique
+  version   Int
+  revokedAt DateTime?
+  deviceKey String?
+  createdAt DateTime  @default(now())
+
+  @@index([ticketId])
+}
+
+/// Designer output
+model TicketDesign {
+  id            String   @id @default(uuid())
+  eventId       String
+  event         Event    @relation(fields: [eventId], references: [id])
+  name          String
+  layout        String
+  canvas        Json
+  backgroundKey String?
+  createdAt     DateTime @default(now())
+
+  tickets Ticket[]
+
+  @@index([eventId])
+}
+
+/// Registered scanner
+model ScanDevice {
+  id         String     @id @default(uuid())
+  eventId    String
+  event      Event      @relation(fields: [eventId], references: [id])
+  staffId    String
+  staff      EventStaff @relation(fields: [staffId], references: [id])
+  name       String
+  lastSyncAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime   @default(now())
+
+  checkIns CheckIn[]
+
+  @@index([eventId])
+  @@index([staffId])
+}
+
+/// Append-only scan log
+model CheckIn {
+  id           String       @id @default(uuid())
+  ticketId     String
+  ticket       Ticket       @relation(fields: [ticketId], references: [id])
+  sessionId    String
+  session      EventSession @relation(fields: [sessionId], references: [id])
+  gateId       String?
+  gate         Gate?        @relation(fields: [gateId], references: [id])
+  deviceId     String
+  device       ScanDevice   @relation(fields: [deviceId], references: [id])
+  direction    String
+  result       String
+  clientScanId String       @unique
+  offline      Boolean
+  conflict     Boolean
+  scannedAt    DateTime
+  createdAt    DateTime     @default(now())
+
+  @@index([ticketId])
+  @@index([sessionId])
+  @@index([gateId])
+  @@index([deviceId])
+}
+
+/// Big-screen shoutout
+model GuestMessage {
+  id        String   @id @default(uuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id])
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id])
+  body      String
+  status    String
+  pinned    Boolean
+  createdAt DateTime @default(now())
+
+  @@index([eventId])
+  @@index([ticketId])
+}
+
+/// Raffle draw
+model Draw {
+  id          String    @id @default(uuid())
+  eventId     String
+  event       Event     @relation(fields: [eventId], references: [id])
+  seedHash    String
+  seed        String?
+  entrantHash String
+  drawnAt     DateTime?
+  createdAt   DateTime  @default(now())
+
+  winners DrawWinner[]
+
+  @@index([eventId])
+}
+
+/// Winner
+model DrawWinner {
+  id        String   @id @default(uuid())
+  drawId    String
+  draw      Draw     @relation(fields: [drawId], references: [id])
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id])
+  rank      Int
+  createdAt DateTime @default(now())
+
+  @@unique([drawId, rank])
+  @@index([ticketId])
+}
+
+/// Checkout
+model Order {
+  id             String        @id @default(uuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id])
+  eventId        String
+  event          Event         @relation(fields: [eventId], references: [id])
+  buyerId        String?
+  buyer          User?         @relation(fields: [buyerId], references: [id])
+  promoterLinkId String?
+  promoterLink   PromoterLink? @relation(fields: [promoterLinkId], references: [id])
+  couponId       String?
+  coupon         Coupon?       @relation(fields: [couponId], references: [id])
+  status         String
+  currency       String
+  subtotalMinor  Int
+  discountMinor  Int
+  taxMinor       Int
+  feeMinor       Int
+  totalMinor       Int
+  baseUsdMinor     Int?
+  exchangeRateUsed Float?
+  holdExpiresAt    DateTime?
+  cashExpiresAt    DateTime?
+  idempotencyKey   String        @unique
+  createdAt      DateTime      @default(now())
+
+  items       OrderItem[]
+  payments    Payment[]
+  commissions CommissionEntry[]
+
+  @@index([organizationId])
+  @@index([eventId])
+  @@index([buyerId])
+  @@index([promoterLinkId])
+  @@index([couponId])
+}
+
+/// Line
+model OrderItem {
+  id             String         @id @default(uuid())
+  orderId        String
+  order          Order          @relation(fields: [orderId], references: [id])
+  categoryId     String
+  category       TicketCategory @relation(fields: [categoryId], references: [id])
+  quantity       Int
+  unitPriceMinor Int
+  createdAt      DateTime       @default(now())
+
+  tickets Ticket[]
+
+  @@index([orderId])
+  @@index([categoryId])
+}
+
+/// Gateway payment
+model Payment {
+  id          String   @id @default(uuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id])
+  provider    String
+  providerRef String   @unique
+  status      String
+  amountMinor Int
+  createdAt   DateTime @default(now())
+
+  refunds Refund[]
+
+  @@index([orderId])
+}
+
+/// Full or partial
+model Refund {
+  id          String   @id @default(uuid())
+  paymentId   String
+  payment     Payment  @relation(fields: [paymentId], references: [id])
+  amountMinor Int
+  status      String
+  reason      String?
+  providerRef String?
+  createdAt   DateTime @default(now())
+
+  @@index([paymentId])
+}
+
+/// Idempotent inbox
+model WebhookEvent {
+  id          String    @id @default(uuid())
+  provider    String
+  externalId  String    @unique
+  payload     Json
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+}
+
+/// Discount
+model Coupon {
+  id        String    @id @default(uuid())
+  eventId   String
+  event     Event     @relation(fields: [eventId], references: [id])
+  code      String
+  type      String
+  value     Int
+  maxUses   Int?
+  used      Int
+  startsAt  DateTime?
+  expiresAt DateTime?
+  active    Boolean
+  createdAt DateTime  @default(now())
+
+  orders Order[]
+
+  @@unique([eventId, code])
+}
+
+/// Referral link
+model PromoterLink {
+  id            String   @id @default(uuid())
+  eventId       String
+  event         Event    @relation(fields: [eventId], references: [id])
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  code          String   @unique
+  commissionBps Int
+  target        Int?
+  allocation    Int?
+  createdAt     DateTime @default(now())
+
+  orders      Order[]
+  commissions CommissionEntry[]
+
+  @@index([eventId])
+  @@index([userId])
+}
+
+/// Append-only
+model CommissionEntry {
+  id             String       @id @default(uuid())
+  promoterLinkId String
+  promoterLink   PromoterLink @relation(fields: [promoterLinkId], references: [id])
+  orderId        String
+  order          Order        @relation(fields: [orderId], references: [id])
+  amountMinor    Int
+  type           String
+  payoutId       String?
+  payout         Payout?      @relation(fields: [payoutId], references: [id])
+  createdAt      DateTime     @default(now())
+
+  @@index([promoterLinkId])
+  @@index([orderId])
+  @@index([payoutId])
+}
+
+/// Settlement or commission
+model Payout {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  payeeType      String
+  currency       String
+  amountMinor    Int
+  status         String
+  approvedById   String?
+  approvedBy     User?        @relation(fields: [approvedById], references: [id])
+  createdAt      DateTime     @default(now())
+
+  commissions CommissionEntry[]
+
+  @@index([organizationId])
+  @@index([approvedById])
+}
+
+/// Credits and fees, append-only
+model LedgerEntry {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  type           String
+  credits        Int
+  currency       String?
+  amountMinor    Int
+  reference      String
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+}
+
+/// Email or WhatsApp
+model MessageTemplate {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  channel        String
+  name           String
+  body           String
+  providerStatus String?
+  createdAt      DateTime     @default(now())
+
+  campaigns  Campaign[]
+  deliveries Delivery[]
+
+  @@index([organizationId])
+}
+
+/// Bulk send
+model Campaign {
+  id          String          @id @default(uuid())
+  eventId     String
+  event       Event           @relation(fields: [eventId], references: [id])
+  templateId  String
+  template    MessageTemplate @relation(fields: [templateId], references: [id])
+  segment     Json
+  scheduledAt DateTime?
+  status      String
+  createdAt   DateTime        @default(now())
+
+  deliveries Delivery[]
+
+  @@index([eventId])
+  @@index([templateId])
+}
+
+/// One message
+model Delivery {
+  id          String          @id @default(uuid())
+  campaignId  String?
+  campaign    Campaign?       @relation(fields: [campaignId], references: [id])
+  ticketId    String?
+  ticket      Ticket?         @relation(fields: [ticketId], references: [id])
+  templateId  String
+  template    MessageTemplate @relation(fields: [templateId], references: [id])
+  channel     String
+  recipient   String
+  status      String
+  dedupeKey   String          @unique
+  providerRef String?
+  createdAt   DateTime        @default(now())
+
+  @@index([campaignId])
+  @@index([ticketId])
+  @@index([templateId])
+}
+
+/// Opt-outs and bounces
+model Suppression {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  channel        String
+  recipient      String
+  reason         String
+  createdAt      DateTime     @default(now())
+
+  @@unique([organizationId, channel, recipient])
+}
+
+/// Organizer gateway account
+model PaymentAccount {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  provider       String
+  country        String
+  externalRef    String
+  status         String
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+}
+
+/// Configurable tax rule
+model TaxRate {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  country        String
+  region         String?
+  name           String
+  rateBps        Int
+  inclusive      Boolean
+  active         Boolean
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+}
+
+// ──────────────────── Reporting, Analytics & Branding ────────────────────
+
+enum BrandAssetVariant {
+  LIGHT
+  DARK
+  SQUARE
+}
+
+enum BrandAssetStatus {
+  ACTIVE
+  ARCHIVED
+  PENDING_APPROVAL
+  REJECTED
+}
+
+enum ReportFormat {
+  PDF
+  XLSX
+  CSV
+}
+
+enum ReportExportStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+enum ScheduleFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum AnalyticsEventType {
+  PAGE_VIEW
+  TICKET_SELECT
+  CHECKOUT_START
+  PAYMENT_SUBMIT
+  TICKET_ISSUED
+}
+
+/// Platform or optional organizer co-branding logo asset
+model BrandAsset {
+  id             String            @id @default(uuid())
+  organizationId String?
+  variant        BrandAssetVariant
+  filename       String
+  storageKey     String
+  mimeType       String
+  width          Int?
+  height         Int?
+  sizeBytes      Int
+  sha256         String
+  version        Int               @default(1)
+  status         BrandAssetStatus  @default(ACTIVE)
+  createdById    String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  exports ReportExport[]
+
+  @@index([organizationId, variant, status])
+}
+
+/// Report PDF/Excel layout and co-branding settings (organizationId = null -> platform default)
+model ReportSetting {
+  id                  String   @id @default(uuid())
+  organizationId      String?  @unique
+  headerPosition      String   @default("LEFT") // LEFT | CENTER | RIGHT
+  logoSize            String   @default("MD")   // SM | MD | LG
+  footerText          String   @default("Evlentia — One Platform. Every Event.")
+  accentColor         String   @default("#0A6CF0")
+  confidentialityNote String   @default("Confidential — Generated by Evlentia Reporting. Authorized recipients only.")
+  coBrandingEnabled   Boolean  @default(false)
+  updatedById         String?
+  updatedAt           DateTime @updatedAt
+}
+
+/// Saved report filter/column preset
+model SavedView {
+  id             String   @id @default(uuid())
+  organizationId String?
+  userId         String
+  scope          String   @default("ORGANIZER") // ORGANIZER | ADMIN
+  reportKey      String
+  name           String
+  filters        Json
+  columns        Json?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, scope, reportKey])
+  @@index([organizationId])
+}
+
+/// Scheduled daily / weekly / monthly report delivery
+model ReportSchedule {
+  id             String            @id @default(uuid())
+  organizationId String?
+  userId         String
+  scope          String            @default("ORGANIZER")
+  reportKey      String
+  name           String
+  frequency      ScheduleFrequency
+  format         ReportFormat
+  filters        Json
+  recipients     Json // string[]
+  active         Boolean           @default(true)
+  lastRunAt      DateTime?
+  nextRunAt      DateTime
+  createdAt      DateTime          @default(now())
+
+  @@index([organizationId, active])
+  @@index([nextRunAt])
+}
+
+/// Stored report export (immutable logo version snapshot)
+model ReportExport {
+  id                 String             @id @default(uuid())
+  organizationId     String?
+  userId             String
+  scope              String             @default("ORGANIZER")
+  reportKey          String
+  format             ReportFormat
+  pageSize           String             @default("A4")       // A4 | LETTER
+  orientation        String             @default("PORTRAIT") // PORTRAIT | LANDSCAPE
+  filters            Json
+  brandAssetId       String?
+  brandAsset         BrandAsset?        @relation(fields: [brandAssetId], references: [id])
+  brandAssetSnapshot Json?
+  status             ReportExportStatus @default(PENDING)
+  storageKey         String?
+  filename           String?
+  rowCount           Int?
+  error              String?
+  expiresAt          DateTime
+  createdAt          DateTime           @default(now())
+  completedAt        DateTime?
+
+  @@index([organizationId, createdAt])
+  @@index([userId, createdAt])
+  @@index([brandAssetId])
+}
+
+/// Funnel and page-view analytics events (consented)
+model AnalyticsEvent {
+  id             String             @id @default(uuid())
+  organizationId String
+  eventId        String
+  sessionId      String?
+  eventType      AnalyticsEventType
+  buyerCountry   String?
+  channel        String?
+  metadata       Json?
+  createdAt      DateTime           @default(now())
+
+  @@index([eventId, eventType, createdAt])
+  @@index([organizationId, createdAt])
+}
+
+// ───────────────────────────── Phase 0: Transactional Outbox Queue ─────────────────────────────
+
+enum OutboxJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  DEAD_LETTER
+}
+
+/// Cross-database transactional outbox queue (works identically on PostgreSQL & MySQL 8+/MariaDB 10.6+)
+model OutboxJob {
+  id             String          @id @default(uuid())
+  topic          String
+  payload        Json
+  idempotencyKey String?         @unique
+  status         OutboxJobStatus @default(PENDING)
+  attempts       Int             @default(0)
+  maxAttempts    Int             @default(5)
+  nextRunAt      DateTime        @default(now())
+  lastError      String?
+  lockedAt       DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([status, nextRunAt])
+  @@index([topic, status])
+  @@index([createdAt])
+}
+
+// ───────────────────────────── Phase 1: FX, Ticket Licenses, Holds, Invoices & Consent ─────────────────────────────
+
+/// Admin-managed USD -> Local Currency conversion rates
+model ExchangeRate {
+  id           String   @id @default(uuid())
+  currencyCode String   @unique // ISO 4217 e.g. BHD, AED, EUR, GBP, PKR
+  rateFromUsd  Float // 1 USD = rateFromUsd local units
+  source       String   @default("MANUAL") // MANUAL | API
+  updatedById  String?
+  updatedAt    DateTime @updatedAt
+  createdAt    DateTime @default(now())
+}
+
+/// Admin-defined preset ticket-count license packages (e.g. 500 Tickets)
+model TicketLicensePackage {
+  id            String    @id @default(uuid())
+  name          String
+  description   String?
+  ticketCount   Int
+  priceUsdMinor Int // USD cents (e.g. 9900 = $99.00)
+  startDate     DateTime  @default(now())
+  endDate       DateTime? // null = currently active (open-ended)
+  active        Boolean   @default(true)
+  sortOrder     Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([active, sortOrder])
+  @@index([active, startDate, endDate])
+}
+
+/// Admin-configured per-ticket rate brackets for custom number-based purchases
+model TicketRateTier {
+  id                     String    @id @default(uuid())
+  minTickets             Int
+  maxTickets             Int? // null = unlimited upper bound
+  pricePerTicketUsdMinor Int // USD cents per ticket (e.g. 20 = $0.20/ticket)
+  startDate              DateTime  @default(now())
+  endDate                DateTime? // null = currently active (open-ended)
+  active                 Boolean   @default(true)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@index([active, minTickets])
+  @@index([active, startDate, endDate])
+}
+
+/// Per-organization ticket quota wallet controlled by Admin
+model OrganizationLicense {
+  id               String   @id @default(uuid())
+  organizationId   String   @unique
+  ticketsAllocated Int      @default(0)
+  ticketsUsed      Int      @default(0)
+  suspended        Boolean  @default(false)
+  exempt           Boolean  @default(false)
+  updatedAt        DateTime @updatedAt
+  createdAt        DateTime @default(now())
+}
+
+enum LicenseLedgerType {
+  PURCHASE
+  GRANT
+  USAGE
+  REFUND_RESTORE
+  ADJUSTMENT
+}
+
+/// Immutable ledger of every ticket credit purchase, grant, deduction, or refund restore
+model LicenseLedger {
+  id               String            @id @default(uuid())
+  organizationId   String
+  type             LicenseLedgerType
+  ticketsDelta     Int // +credits added, -credits used
+  unitRateUsdMinor Int?
+  totalUsdMinor    Int?
+  currency         String?
+  localAmountMinor Int?
+  exchangeRateUsed Float?
+  paymentStatus    String            @default("PAID") // PENDING | PAID | CANCELLED
+  paymentMethod    String? // CASH | BANK_TRANSFER | ONLINE | ADMIN_GRANT
+  note             String?
+  actorId          String?
+  referenceId      String? // Order ID or Package ID
+  createdAt        DateTime          @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([paymentStatus])
+}
+
+/// 10-minute checkout seat hold released automatically by worker on expiry
+model InventoryHold {
+  id           String    @id @default(uuid())
+  eventId      String
+  categoryId   String
+  quantity     Int
+  sessionToken String
+  expiresAt    DateTime
+  releasedAt   DateTime?
+  consumedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([eventId, categoryId, expiresAt])
+  @@index([expiresAt, releasedAt, consumedAt])
+}
+
+/// Tax invoice / receipt with FX snapshot for dual-logo PDF rendering
+model Invoice {
+  id               String   @id @default(uuid())
+  invoiceNumber    String   @unique
+  orderId          String   @unique
+  organizationId   String
+  eventId          String
+  buyerName        String
+  buyerEmail       String?
+  currency         String
+  subtotalMinor    Int
+  discountMinor    Int
+  feeMinor         Int
+  taxMinor         Int
+  totalMinor       Int
+  baseUsdMinor     Int?
+  exchangeRateUsed Float?
+  locale           String   @default("en")
+  issuedAt         DateTime @default(now())
+
+  @@index([organizationId, issuedAt])
+  @@index([eventId])
+}
+
+/// Recorded buyer/user consent for privacy & policy compliance (PDPL / GDPR)
+model ConsentRecord {
+  id            String   @id @default(uuid())
+  userId        String?
+  attendeeId    String?
+  purpose       String // REGISTRATION | MARKETING | ACCOUNT
+  policyVersion String   @default("v1")
+  ipAddress     String?
+  userAgent     String?
+  grantedAt     DateTime @default(now())
+
+  @@index([userId])
+  @@index([attendeeId])
+}
+
+/// Generic API idempotency key store for checkout, payments, and refunds
+model IdempotencyKey {
+  id           String   @id @default(uuid())
+  key          String   @unique
+  scope        String
+  responseJson Json
+  statusCode   Int
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+// ───────────────────────────── Phase 2: Mobile Push Device Tokens ─────────────────────────────
+
+/// Registered push notification token for iOS / Android / Web apps
+model DeviceToken {
+  id         String   @id @default(uuid())
+  userId     String
+  platform   String // IOS | ANDROID | WEB
+  app        String // ATTENDEE | ORGANIZER | ADMIN
+  token      String   @unique
+  active     Boolean  @default(true)
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId, active])
+  @@index([app, active])
+}
+
+// ───────────────────────────── Phase 3: Privacy / DSAR & Support ─────────────────────────────
+
+/// Personal data export / account deletion request log (PDPL / GDPR)
+model DataRequest {
+  id            String    @id @default(uuid())
+  userId        String
+  type          String // EXPORT | DELETE
+  status        String    @default("COMPLETED") // PENDING | COMPLETED | REJECTED
+  reason        String?
+  processedById String?
+  processedAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+/// Customer / organizer support tickets
+model SupportTicket {
+  id        String   @id @default(uuid())
+  userId    String?
+  email     String
+  subject   String
+  message   String
+  status    String   @default("OPEN") // OPEN | IN_PROGRESS | RESOLVED
+  adminNote String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+}
+
+// ───────────────────────────── Phase 4: Growth (Waitlist, Transfers, Reviews, Favourites, Seating, Developer API) ─────────────────────────────
+
+/// Sold-out tier waitlist entry with time-limited claim offer
+model WaitlistEntry {
+  id             String    @id @default(uuid())
+  eventId        String
+  categoryId     String?
+  userId         String?
+  name           String
+  email          String
+  mobile         String?
+  quantity       Int       @default(1)
+  status         String    @default("WAITING") // WAITING | OFFERED | CLAIMED | EXPIRED
+  offerToken     String?   @unique
+  offerExpiresAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([eventId, status, createdAt])
+  @@index([email])
+}
+
+/// Ticket ownership transfer (revokes old QR credential & issues new one on acceptance)
+model TicketTransfer {
+  id             String    @id @default(uuid())
+  ticketId       String
+  eventId        String
+  fromAttendeeId String
+  toName         String
+  toEmail        String
+  toMobile       String?
+  token          String    @unique
+  status         String    @default("PENDING") // PENDING | ACCEPTED | DECLINED | EXPIRED
+  expiresAt      DateTime
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([ticketId, status])
+  @@index([toEmail])
+}
+
+/// User saved/favourited events
+model Favorite {
+  id        String   @id @default(uuid())
+  userId    String
+  eventId   String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, eventId])
+  @@index([userId])
+  @@index([eventId])
+}
+
+/// User following an organizer
+model OrganizerFollow {
+  id             String   @id @default(uuid())
+  userId         String
+  organizationId String
+  createdAt      DateTime @default(now())
+
+  @@unique([userId, organizationId])
+  @@index([userId])
+  @@index([organizationId])
+}
+
+/// Post-event attendee ratings & reviews
+model Review {
+  id         String   @id @default(uuid())
+  eventId    String
+  userId     String
+  attendeeId String?
+  rating     Int // 1..5
+  comment    String?
+  status     String   @default("PUBLISHED") // PUBLISHED | HIDDEN
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([eventId, userId])
+  @@index([eventId, status, createdAt])
+}
+
+/// Venue seating layout for an event
+model SeatMap {
+  id        String   @id @default(uuid())
+  eventId   String   @unique
+  name      String
+  sections  Json // [{ name, rows, seatsPerRow, categoryId? }]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Individual seat within a SeatMap
+model Seat {
+  id         String   @id @default(uuid())
+  seatMapId  String
+  eventId    String
+  section    String
+  row        String
+  number     Int
+  label      String
+  categoryId String?
+  status     String   @default("AVAILABLE") // AVAILABLE | HELD | SOLD
+  ticketId   String?
+  createdAt  DateTime @default(now())
+
+  @@unique([seatMapId, label])
+  @@index([eventId, status])
+}
+
+/// Organizer developer API key (hashed secret, shown once on creation)
+model ApiKey {
+  id             String    @id @default(uuid())
+  organizationId String
+  name           String
+  keyPrefix      String
+  keyHash        String    @unique
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+
+  @@index([organizationId, revokedAt])
+}
+
+/// Organizer outbound webhook subscription (HMAC-SHA256 signed deliveries)
+model OutboundWebhook {
+  id             String   @id @default(uuid())
+  organizationId String
+  url            String
+  secret         String
+  events         Json // string[] e.g. ["order.paid", "ticket.issued", "checkin.created"]
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([organizationId, active])
+}
