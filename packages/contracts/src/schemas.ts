@@ -752,3 +752,65 @@ export const outboundWebhookCreateSchema = z.object({
     .max(10),
 });
 export type OutboundWebhookCreateInput = z.infer<typeof outboundWebhookCreateSchema>;
+
+// ───────────── v1.2 Section 11A & 11B: Organizer Ticket Credits & Quotas ─────────────
+
+export const creditPolicyUpdateSchema = z.object({
+  organizationId: z.uuid().nullable().optional(),
+  unitMode: z.enum(['TICKETS', 'CREDITS']).optional(),
+  dailyFreeEnabled: z.boolean().optional(),
+  dailyFreeQuota: z.number().int().min(0).max(100_000).optional(),
+  consumptionOrder: z.enum(['FREE_FIRST', 'PAID_FIRST']).optional(),
+  resetTimezone: timezoneSchema.optional(),
+  lowBalanceThreshold: z.number().int().min(0).max(100_000).optional(),
+  refundReturnEnabled: z.boolean().optional(),
+  welcomeBonusCredits: z.number().int().min(0).max(100_000).optional(),
+  welcomeBonusDays: z.number().int().min(1).max(3650).optional(),
+  referralBonusCredits: z.number().int().min(0).max(100_000).optional(),
+  referralMinCheckins: z.number().int().min(1).max(10_000).optional(),
+  firstPurchaseBonusPct: z.number().int().min(0).max(200).optional(),
+  communityDailyBonus: z.number().int().min(0).max(100_000).optional(),
+  creditWeights: z
+    .object({
+      free: z.number().int().min(0).max(100),
+      paid: z.number().int().min(1).max(100),
+      vip: z.number().int().min(1).max(100),
+    })
+    .optional(),
+  applyDailyQuotaImmediately: z.boolean().optional(),
+});
+export type CreditPolicyUpdateInput = z.infer<typeof creditPolicyUpdateSchema>;
+
+export const creditPackSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  description: optionalText(300),
+  credits: z.number().int().min(1).max(10_000_000),
+  priceMinor: z.number().int().min(0).max(1_000_000_000),
+  currency: currencySchema.default('BHD'),
+  taxRateBps: z.number().int().min(0).max(5000).default(0),
+  validityDays: z.number().int().min(1).max(3650).nullable().optional(),
+  startDate: isoDateTime.optional(),
+  endDate: isoDateTime.nullable().optional(),
+  active: z.boolean().default(true),
+  sortOrder: z.number().int().min(0).max(1000).default(0),
+});
+export type CreditPackInput = z.infer<typeof creditPackSchema>;
+
+export const creditPurchaseSchema = z.object({
+  packId: z.string().trim().min(1),
+  paymentMethod: z.enum(['SANDBOX_CARD', 'TAP', 'STRIPE', 'BANK_TRANSFER']).default('SANDBOX_CARD'),
+});
+export type CreditPurchaseInput = z.infer<typeof creditPurchaseSchema>;
+
+export const creditAdjustSchema = z.object({
+  bucket: z.enum(['PROMOTIONAL', 'PURCHASED']).default('PROMOTIONAL'),
+  amount: z.number().int().refine((v) => v !== 0, 'Amount must be non-zero'),
+  expiresInDays: z.number().int().min(1).max(3650).nullable().optional(),
+  reason: z.string().trim().min(3, 'A reason is required for manual credit adjustments').max(500),
+});
+export type CreditAdjustInput = z.infer<typeof creditAdjustSchema>;
+
+export const creditReferralSchema = z.object({
+  referralCode: z.string().trim().min(4).max(32),
+});
+export type CreditReferralInput = z.infer<typeof creditReferralSchema>;

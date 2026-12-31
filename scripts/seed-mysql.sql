@@ -75,3 +75,30 @@ INSERT IGNORE INTO `TicketLicensePackage` (`id`, `name`, `description`, `ticketC
   ('pkg-growth-500',       'Growth 500',       '500 ticket credits — most popular for conferences',500,   9900,  NOW(), NULL, 1, 2, NOW(), NOW()),
   ('pkg-pro-2000',         'Pro 2,000',        '2,000 ticket credits for large-scale events',      2000,  29900, NOW(), NULL, 1, 3, NOW(), NOW()),
   ('pkg-enterprise-10000', 'Enterprise 10,000','10,000 ticket credits for festivals & venues',     10000, 99900, NOW(), NULL, 1, 4, NOW(), NOW());
+
+
+-- 6. v1.2 Global Ticket Credits Policy (Section 11A & 11B)
+INSERT IGNORE INTO `CreditPolicy` (
+  `id`, `organizationId`, `unitMode`, `dailyFreeEnabled`, `dailyFreeQuota`,
+  `consumptionOrder`, `resetTimezone`, `lowBalanceThreshold`, `refundReturnEnabled`,
+  `welcomeBonusCredits`, `welcomeBonusDays`, `referralBonusCredits`, `referralMinCheckins`,
+  `firstPurchaseBonusPct`, `communityDailyBonus`, `creditWeights`,
+  `applyDailyQuotaImmediately`, `createdAt`, `updatedAt`
+)
+VALUES (
+  'global', NULL, 'TICKETS', true, 20,
+  'FREE_FIRST', 'Asia/Bahrain', 10, true,
+  300, 90, 100, 20,
+  20, 50, JSON_OBJECT('free', 1, 'paid', 1, 'vip', 2),
+  false, NOW(3), NOW(3)
+);
+
+-- 7. v1.2 Default Credit Packs (Section 11B)
+INSERT IGNORE INTO `CreditPack` (
+  `id`, `name`, `description`, `credits`, `priceMinor`, `currency`,
+  `taxRateBps`, `validityDays`, `startDate`, `endDate`, `active`, `sortOrder`, `createdAt`, `updatedAt`
+)
+VALUES
+  ('cpack-100-bhd',  'Starter 100 Credits', '100 non-expiring ticket credits', 100,  5000,  'BHD', 0, NULL, NOW(3), NULL, true, 1, NOW(3), NOW(3)),
+  ('cpack-500-bhd',  'Growth 500 Credits',  '500 non-expiring ticket credits — best value for medium events', 500,  20000, 'BHD', 0, NULL, NOW(3), NULL, true, 2, NOW(3), NOW(3)),
+  ('cpack-2000-bhd', 'Scale 2,000 Credits', '2,000 non-expiring ticket credits for conferences & festivals', 2000, 60000, 'BHD', 0, NULL, NOW(3), NULL, true, 3, NOW(3), NOW(3));

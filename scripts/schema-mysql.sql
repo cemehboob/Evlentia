@@ -1,9 +1,3 @@
--- ============================================================================
--- Evlentia — Complete MySQL 8+ / MariaDB 10.6+ DDL (Tables, Indexes, Constraints)
--- Generated from packages/db/prisma/schema.mysql.prisma
--- Run this first on a fresh MySQL database, then run scripts/seed-mysql.sql
--- ============================================================================
-
 -- CreateTable
 CREATE TABLE `Organization` (
     `id` VARCHAR(191) NOT NULL,
@@ -22,10 +16,16 @@ CREATE TABLE `Organization` (
     `contactPhone` VARCHAR(191) NULL,
     `website` VARCHAR(191) NULL,
     `logoKey` VARCHAR(191) NULL,
+    `referralCode` VARCHAR(191) NULL,
+    `referredByOrgId` VARCHAR(191) NULL,
+    `referralRewardedAt` DATETIME(3) NULL,
+    `communityVerified` BOOLEAN NOT NULL DEFAULT false,
+    `hidePoweredBy` BOOLEAN NOT NULL DEFAULT false,
     `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     `updatedAt` DATETIME(3) NOT NULL,
 
     UNIQUE INDEX `Organization_slug_key`(`slug`),
+    UNIQUE INDEX `Organization_referralCode_key`(`referralCode`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
@@ -1263,6 +1263,149 @@ CREATE TABLE `OutboundWebhook` (
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+-- CreateTable
+CREATE TABLE `CreditPolicy` (
+    `id` VARCHAR(191) NOT NULL,
+    `organizationId` VARCHAR(191) NULL,
+    `unitMode` ENUM('TICKETS', 'CREDITS') NOT NULL DEFAULT 'TICKETS',
+    `dailyFreeEnabled` BOOLEAN NOT NULL DEFAULT true,
+    `dailyFreeQuota` INTEGER NOT NULL DEFAULT 20,
+    `consumptionOrder` ENUM('FREE_FIRST', 'PAID_FIRST') NOT NULL DEFAULT 'FREE_FIRST',
+    `resetTimezone` VARCHAR(191) NOT NULL DEFAULT 'Asia/Bahrain',
+    `lowBalanceThreshold` INTEGER NOT NULL DEFAULT 10,
+    `refundReturnEnabled` BOOLEAN NOT NULL DEFAULT true,
+    `welcomeBonusCredits` INTEGER NOT NULL DEFAULT 300,
+    `welcomeBonusDays` INTEGER NOT NULL DEFAULT 90,
+    `referralBonusCredits` INTEGER NOT NULL DEFAULT 100,
+    `referralMinCheckins` INTEGER NOT NULL DEFAULT 20,
+    `firstPurchaseBonusPct` INTEGER NOT NULL DEFAULT 20,
+    `communityDailyBonus` INTEGER NOT NULL DEFAULT 50,
+    `creditWeights` JSON NULL,
+    `applyDailyQuotaImmediately` BOOLEAN NOT NULL DEFAULT false,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updatedAt` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `CreditPolicy_organizationId_key`(`organizationId`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `CreditWallet` (
+    `id` VARCHAR(191) NOT NULL,
+    `organizationId` VARCHAR(191) NOT NULL,
+    `accountType` ENUM('FREE', 'PAID') NOT NULL DEFAULT 'FREE',
+    `purchasedBalance` INTEGER NOT NULL DEFAULT 0,
+    `promotionalBalance` INTEGER NOT NULL DEFAULT 0,
+    `dailyFreeDate` VARCHAR(191) NULL,
+    `dailyFreeGranted` INTEGER NOT NULL DEFAULT 0,
+    `dailyFreeRemaining` INTEGER NOT NULL DEFAULT 0,
+    `welcomeBonusClaimedAt` DATETIME(3) NULL,
+    `firstPurchaseBonusClaimedAt` DATETIME(3) NULL,
+    `lowBalanceNotifiedAt` DATETIME(3) NULL,
+    `zeroBalanceNotifiedAt` DATETIME(3) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updatedAt` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `CreditWallet_organizationId_key`(`organizationId`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `CreditGrant` (
+    `id` VARCHAR(191) NOT NULL,
+    `walletId` VARCHAR(191) NOT NULL,
+    `organizationId` VARCHAR(191) NOT NULL,
+    `bucket` ENUM('DAILY_FREE', 'PROMOTIONAL', 'PURCHASED') NOT NULL,
+    `source` ENUM('DAILY_FREE', 'WELCOME_BONUS', 'REFERRAL_BONUS', 'FIRST_PURCHASE_BONUS', 'CAMPAIGN', 'PACK_PURCHASE', 'ADMIN_GRANT', 'COMMUNITY_BONUS') NOT NULL,
+    `initialAmount` INTEGER NOT NULL,
+    `remainingAmount` INTEGER NOT NULL,
+    `reservedAmount` INTEGER NOT NULL DEFAULT 0,
+    `grantDayKey` VARCHAR(191) NULL,
+    `expiresAt` DATETIME(3) NULL,
+    `expiredAt` DATETIME(3) NULL,
+    `purchaseId` VARCHAR(191) NULL,
+    `note` VARCHAR(191) NULL,
+    `createdById` VARCHAR(191) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `CreditGrant_organizationId_bucket_expiresAt_idx`(`organizationId`, `bucket`, `expiresAt`),
+    INDEX `CreditGrant_walletId_remainingAmount_idx`(`walletId`, `remainingAmount`),
+    UNIQUE INDEX `CreditGrant_organizationId_grantDayKey_key`(`organizationId`, `grantDayKey`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `CreditTransaction` (
+    `id` VARCHAR(191) NOT NULL,
+    `walletId` VARCHAR(191) NOT NULL,
+    `organizationId` VARCHAR(191) NOT NULL,
+    `grantId` VARCHAR(191) NULL,
+    `bucket` ENUM('DAILY_FREE', 'PROMOTIONAL', 'PURCHASED') NOT NULL,
+    `type` ENUM('GRANT', 'RESERVE', 'RELEASE', 'CONSUME', 'EXPIRE', 'PURCHASE', 'REFUND', 'ADJUST') NOT NULL,
+    `amount` INTEGER NOT NULL,
+    `balanceAfter` INTEGER NOT NULL,
+    `referenceType` VARCHAR(191) NULL,
+    `referenceId` VARCHAR(191) NULL,
+    `idempotencyKey` VARCHAR(191) NULL,
+    `actorId` VARCHAR(191) NULL,
+    `reason` VARCHAR(191) NULL,
+    `metadata` JSON NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    UNIQUE INDEX `CreditTransaction_idempotencyKey_key`(`idempotencyKey`),
+    INDEX `CreditTransaction_organizationId_createdAt_idx`(`organizationId`, `createdAt`),
+    INDEX `CreditTransaction_referenceType_referenceId_idx`(`referenceType`, `referenceId`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `CreditPack` (
+    `id` VARCHAR(191) NOT NULL,
+    `name` VARCHAR(191) NOT NULL,
+    `description` VARCHAR(191) NULL,
+    `credits` INTEGER NOT NULL,
+    `priceMinor` INTEGER NOT NULL,
+    `currency` VARCHAR(191) NOT NULL DEFAULT 'BHD',
+    `taxRateBps` INTEGER NOT NULL DEFAULT 0,
+    `validityDays` INTEGER NULL,
+    `startDate` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `endDate` DATETIME(3) NULL,
+    `active` BOOLEAN NOT NULL DEFAULT true,
+    `sortOrder` INTEGER NOT NULL DEFAULT 0,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updatedAt` DATETIME(3) NOT NULL,
+
+    INDEX `CreditPack_active_sortOrder_idx`(`active`, `sortOrder`),
+    INDEX `CreditPack_active_startDate_endDate_idx`(`active`, `startDate`, `endDate`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `CreditPurchase` (
+    `id` VARCHAR(191) NOT NULL,
+    `organizationId` VARCHAR(191) NOT NULL,
+    `packId` VARCHAR(191) NULL,
+    `credits` INTEGER NOT NULL,
+    `bonusCredits` INTEGER NOT NULL DEFAULT 0,
+    `subtotalMinor` INTEGER NOT NULL,
+    `taxMinor` INTEGER NOT NULL DEFAULT 0,
+    `totalMinor` INTEGER NOT NULL,
+    `currency` VARCHAR(191) NOT NULL DEFAULT 'BHD',
+    `paymentMethod` VARCHAR(191) NOT NULL DEFAULT 'SANDBOX_CARD',
+    `paymentStatus` ENUM('PENDING', 'COMPLETED', 'FAILED', 'REFUNDED') NOT NULL DEFAULT 'PENDING',
+    `invoiceNumber` VARCHAR(191) NULL,
+    `providerRef` VARCHAR(191) NULL,
+    `refundedAt` DATETIME(3) NULL,
+    `createdById` VARCHAR(191) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updatedAt` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `CreditPurchase_invoiceNumber_key`(`invoiceNumber`),
+    INDEX `CreditPurchase_organizationId_paymentStatus_idx`(`organizationId`, `paymentStatus`),
+    INDEX `CreditPurchase_createdAt_idx`(`createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
 -- AddForeignKey
 ALTER TABLE `Session` ADD CONSTRAINT `Session_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `User`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -1469,4 +1612,10 @@ ALTER TABLE `TaxRate` ADD CONSTRAINT `TaxRate_organizationId_fkey` FOREIGN KEY (
 
 -- AddForeignKey
 ALTER TABLE `ReportExport` ADD CONSTRAINT `ReportExport_brandAssetId_fkey` FOREIGN KEY (`brandAssetId`) REFERENCES `BrandAsset`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `CreditGrant` ADD CONSTRAINT `CreditGrant_walletId_fkey` FOREIGN KEY (`walletId`) REFERENCES `CreditWallet`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `CreditTransaction` ADD CONSTRAINT `CreditTransaction_walletId_fkey` FOREIGN KEY (`walletId`) REFERENCES `CreditWallet`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 

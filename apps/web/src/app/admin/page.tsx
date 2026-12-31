@@ -40,11 +40,13 @@ const COMMON_TIMEZONES = [
 ];
 import { adminFetch, API_BASE } from '@/lib/admin-api';
 import { AdminChart } from '@/components/admin/echart';
+import { AdminCreditsPanel } from '@/components/admin/credits-panel';
 
 type Section =
   | 'overview'
   | 'scanner'
   | 'analytics'
+  | 'credits'
   | 'licenses'
   | 'branding'
   | 'organizers'
@@ -634,6 +636,7 @@ export default function AdminPortalPage() {
     ['overview', 'Overview'],
     ['scanner', 'Scan Ticket'],
     ['analytics', 'Platform Analytics'],
+    ['credits', 'Ticket Credits & Quotas'],
     ['licenses', 'Licenses & FX Rates'],
     ['branding', 'Settings → Branding'],
     ['organizers', 'Organizers'],
@@ -974,6 +977,8 @@ export default function AdminPortalPage() {
             </div>
           </div>
         )}
+
+        {section === 'credits' && <AdminCreditsPanel />}
 
         {section === 'licenses' && (
           <div className="space-y-6">

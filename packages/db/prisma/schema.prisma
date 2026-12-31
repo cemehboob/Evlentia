@@ -144,6 +144,11 @@ model Organization {
   contactPhone       String? // E.164
   website            String?
   logoKey            String?
+  referralCode       String?            @unique
+  referredByOrgId    String?
+  referralRewardedAt DateTime?
+  communityVerified  Boolean            @default(false)
+  hidePoweredBy      Boolean            @default(false)
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
@@ -1505,4 +1510,192 @@ model OutboundWebhook {
   updatedAt      DateTime @updatedAt
 
   @@index([organizationId, active])
+}
+
+// ───────────── v1.2 Section 11A & 11B: Organizer Ticket Credits & Quotas ─────────────
+
+enum CreditUnitMode {
+  TICKETS
+  CREDITS
+}
+
+enum CreditConsumptionOrder {
+  FREE_FIRST
+  PAID_FIRST
+}
+
+enum CreditAccountType {
+  FREE
+  PAID
+}
+
+enum CreditBucket {
+  DAILY_FREE
+  PROMOTIONAL
+  PURCHASED
+}
+
+enum CreditGrantSource {
+  DAILY_FREE
+  WELCOME_BONUS
+  REFERRAL_BONUS
+  FIRST_PURCHASE_BONUS
+  CAMPAIGN
+  PACK_PURCHASE
+  ADMIN_GRANT
+  COMMUNITY_BONUS
+}
+
+enum CreditTxType {
+  GRANT
+  RESERVE
+  RELEASE
+  CONSUME
+  EXPIRE
+  PURCHASE
+  REFUND
+  ADJUST
+}
+
+enum CreditPurchaseStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+/// Global (organizationId = null) and per-organization override policy for Ticket Credits (Section 11A)
+model CreditPolicy {
+  id                         String                 @id @default(uuid())
+  organizationId             String?                @unique
+  unitMode                   CreditUnitMode         @default(TICKETS)
+  dailyFreeEnabled           Boolean                @default(true)
+  dailyFreeQuota             Int                    @default(20)
+  consumptionOrder           CreditConsumptionOrder @default(FREE_FIRST)
+  resetTimezone              String                 @default("Asia/Bahrain")
+  lowBalanceThreshold        Int                    @default(10)
+  refundReturnEnabled        Boolean                @default(true)
+  welcomeBonusCredits        Int                    @default(300)
+  welcomeBonusDays           Int                    @default(90)
+  referralBonusCredits       Int                    @default(100)
+  referralMinCheckins        Int                    @default(20)
+  firstPurchaseBonusPct      Int                    @default(20)
+  communityDailyBonus        Int                    @default(50)
+  creditWeights              Json? // e.g. { "free": 1, "paid": 1, "vip": 2 } when unitMode = CREDITS
+  applyDailyQuotaImmediately Boolean                @default(false)
+  createdAt                  DateTime               @default(now())
+  updatedAt                  DateTime               @updatedAt
+}
+
+/// Organization ticket credit wallet (locked with SELECT ... FOR UPDATE on consumption)
+model CreditWallet {
+  id                          String            @id @default(uuid())
+  organizationId              String            @unique
+  accountType                 CreditAccountType @default(FREE)
+  purchasedBalance            Int               @default(0)
+  promotionalBalance          Int               @default(0)
+  dailyFreeDate               String? // YYYY-MM-DD in resetTimezone
+  dailyFreeGranted            Int               @default(0)
+  dailyFreeRemaining          Int               @default(0)
+  welcomeBonusClaimedAt       DateTime?
+  firstPurchaseBonusClaimedAt DateTime?
+  lowBalanceNotifiedAt        DateTime?
+  zeroBalanceNotifiedAt       DateTime?
+  createdAt                   DateTime          @default(now())
+  updatedAt                   DateTime          @updatedAt
+
+  grants       CreditGrant[]
+  transactions CreditTransaction[]
+}
+
+/// Individual credit lot (daily free, welcome bonus, referral, campaign, or purchased pack)
+model CreditGrant {
+  id              String            @id @default(uuid())
+  walletId        String
+  wallet          CreditWallet      @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  organizationId  String
+  bucket          CreditBucket
+  source          CreditGrantSource
+  initialAmount   Int
+  remainingAmount Int
+  reservedAmount  Int               @default(0)
+  grantDayKey     String? // YYYY-MM-DD for DAILY_FREE grants (unique per org+day)
+  expiresAt       DateTime?
+  expiredAt       DateTime?
+  purchaseId      String?
+  note            String?
+  createdById     String?
+  createdAt       DateTime          @default(now())
+
+  @@unique([organizationId, grantDayKey])
+  @@index([organizationId, bucket, expiresAt])
+  @@index([walletId, remainingAmount])
+}
+
+/// Immutable ticket credit ledger (strictly separate from money LedgerEntry)
+model CreditTransaction {
+  id             String       @id @default(uuid())
+  walletId       String
+  wallet         CreditWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  organizationId String
+  grantId        String?
+  bucket         CreditBucket
+  type           CreditTxType
+  amount         Int // signed integer: +credit, -debit
+  balanceAfter   Int
+  referenceType  String? // ORDER | TICKET | PURCHASE | ADMIN | SYSTEM
+  referenceId    String?
+  idempotencyKey String?      @unique
+  actorId        String?
+  reason         String?
+  metadata       Json?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([referenceType, referenceId])
+}
+
+/// Admin-managed purchasable credit packs (Section 11A A-20 & Section 11B)
+model CreditPack {
+  id           String    @id @default(uuid())
+  name         String
+  description  String?
+  credits      Int
+  priceMinor   Int // minor currency units (e.g. 5000 = BHD 5.000)
+  currency     String    @default("BHD")
+  taxRateBps   Int       @default(0) // basis points (e.g. 1000 = 10% VAT)
+  validityDays Int? // null = never expires
+  startDate    DateTime  @default(now())
+  endDate      DateTime? // null = active / open-ended
+  active       Boolean   @default(true)
+  sortOrder    Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([active, sortOrder])
+  @@index([active, startDate, endDate])
+}
+
+/// Completed or pending credit pack purchase with tax invoice & first-purchase bonus
+model CreditPurchase {
+  id            String               @id @default(uuid())
+  organizationId String
+  packId        String?
+  credits       Int
+  bonusCredits  Int                  @default(0)
+  subtotalMinor Int
+  taxMinor      Int                  @default(0)
+  totalMinor    Int
+  currency      String               @default("BHD")
+  paymentMethod String               @default("SANDBOX_CARD")
+  paymentStatus CreditPurchaseStatus @default(PENDING)
+  invoiceNumber String?              @unique
+  providerRef   String?
+  refundedAt    DateTime?
+  createdById   String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@index([organizationId, paymentStatus])
+  @@index([createdAt])
 }

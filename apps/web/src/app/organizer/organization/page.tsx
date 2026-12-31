@@ -7,6 +7,7 @@ import { OrganizerShell } from '@/components/shell';
 import { EmptyState, ErrorBanner, LoadingSkeleton, StatusBadge } from '@/components/states';
 import { useAuth } from '@/components/auth-provider';
 import { API_BASE, apiFetch } from '@/lib/api';
+import { OrganizerCreditsWallet } from '@/components/organizer/credits-wallet';
 
 interface OrgDetail {
   id: string;
@@ -162,6 +163,8 @@ function OrgSettingsContent() {
           ✓ {notice}
         </div>
       )}
+
+      {org && <OrganizerCreditsWallet orgId={orgId} />}
 
       {org && (
         <div className="grid lg:grid-cols-2 gap-6">
