@@ -456,7 +456,9 @@ export class CommerceService {
       if (obj) orgLogo = obj.body;
     }
 
-    const { default: PDFDocument } = await import('pdfkit');
+    const loadPdfkit = (globalThis as { __evlentiaExternals?: { loadPdfkit?: () => Promise<any> } })
+      .__evlentiaExternals?.loadPdfkit;
+    const PDFDocument = loadPdfkit ? await loadPdfkit() : (await import('pdfkit')).default;
     const buffer = await new Promise<Buffer>((resolve, reject) => {
       const doc = new PDFDocument({ size: 'A4', margin: 48 });
       const chunks: Buffer[] = [];

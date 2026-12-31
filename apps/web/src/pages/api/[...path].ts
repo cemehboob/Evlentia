@@ -18,12 +18,44 @@ type ApiModule = {
 
 let cachedApiPromise: Promise<ApiModule> | null = null;
 
+async function preloadNativeExternals(): Promise<void> {
+  const g = globalThis as unknown as {
+    __evlentiaExternals?: Record<string, unknown>;
+  };
+  if (g.__evlentiaExternals?.argon2 && g.__evlentiaExternals?.sharp) return;
+
+  // Load native addons via Next.js's own Turbopack external chunks so Vercel
+  // always resolves them from .next/node_modules/<pkg>-<hash> reliably.
+  const [argon2Mod, sharpMod] = await Promise.all([
+    import('argon2'),
+    import('sharp'),
+  ]);
+  const argon2Resolved =
+    typeof (argon2Mod as Record<string, unknown>).hash === 'function'
+      ? argon2Mod
+      : ((argon2Mod as Record<string, unknown>).default ?? argon2Mod);
+  const sharpResolved =
+    typeof sharpMod === 'function'
+      ? sharpMod
+      : ((sharpMod as Record<string, unknown>).default ?? sharpMod);
+
+  g.__evlentiaExternals = {
+    ...(g.__evlentiaExternals ?? {}),
+    argon2: argon2Resolved,
+    sharp: sharpResolved,
+    loadPdfkit: async () => {
+      // @ts-expect-error -- pdfkit has no bundled types in apps/web
+      const m = await import('pdfkit');
+      return (m as Record<string, unknown>).default ?? m;
+    },
+  };
+}
+
 function loadApiModule(): Promise<ApiModule> {
   if (cachedApiPromise) return cachedApiPromise;
 
   // Use native ESM dynamic import() on the bundled dist/serverless.mjs so
-  // NestJS 12 ESM packages (@nestjs/core, @nestjs/common, etc.) work on every
-  // Node.js version (20, 22, 24, 26) without ERR_REQUIRE_ESM.
+  // NestJS 12 ESM packages work on every Node.js version without ERR_REQUIRE_ESM.
   const nativeImport = Function('specifier', 'return import(specifier)') as (
     specifier: string,
   ) => Promise<ApiModule>;
@@ -39,7 +71,8 @@ function loadApiModule(): Promise<ApiModule> {
     );
   }
 
-  cachedApiPromise = nativeImport(pathToFileURL(entry).href)
+  cachedApiPromise = preloadNativeExternals()
+    .then(() => nativeImport(pathToFileURL(entry).href))
     .then((m: any) => (typeof m?.handleApiRequest === 'function' ? m : m?.default))
     .catch((err) => {
       cachedApiPromise = null;
@@ -49,14 +82,6 @@ function loadApiModule(): Promise<ApiModule> {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  // Static NFT trace hints so Vercel bundles these 3 native/asset packages
-  // (plus all their transitive .pnpm dependencies) alongside serverless.mjs.
-  if (process.env.__EVLENTIA_NFT_TRACE === '1') {
-    void import('argon2');
-    void import('sharp');
-    // @ts-expect-error -- runtime-only NFT trace hint for external pdfkit
-    void import('pdfkit');
-  }
   try {
     const api = await loadApiModule();
     await api.handleApiRequest(req, res);

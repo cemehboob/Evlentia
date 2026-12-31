@@ -344,7 +344,9 @@ export class BrandingService {
       this.getActiveLogo(null, 'LIGHT'),
     ]);
 
-    const { default: PDFDocument } = await import('pdfkit');
+    const loadPdfkit = (globalThis as { __evlentiaExternals?: { loadPdfkit?: () => Promise<any> } })
+      .__evlentiaExternals?.loadPdfkit;
+    const PDFDocument = loadPdfkit ? await loadPdfkit() : (await import('pdfkit')).default;
     return new Promise<Buffer>((resolve, reject) => {
       const doc = new PDFDocument({ size: 'A4', margin: 48, bufferPages: true });
       const chunks: Buffer[] = [];

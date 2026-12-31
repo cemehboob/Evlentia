@@ -9,7 +9,8 @@ import { build } from 'esbuild';
 // 2. Eliminates missing transitive pnpm symlink errors on Vercel Serverless
 //    Functions (e.g. `Cannot find package 'reflect-metadata'`).
 // 3. Only native binary / disk-asset packages (`argon2`, `sharp`, `pdfkit`)
-//    remain external, and are traced directly by Next.js NFT via apps/web.
+//    remain external; apps/web preloads them via Next.js's own traced chunks
+//    into `globalThis.__evlentiaExternals` before importing `serverless.mjs`.
 await build({
   entryPoints: ['dist/serverless.js'],
   bundle: true,
@@ -18,7 +19,7 @@ await build({
   format: 'esm',
   mainFields: ['module', 'main'],
   external: [
-    // Native addons & disk-asset packages (traced by Next.js in apps/web)
+    // Native addons & disk-asset packages (preloaded by apps/web via Next.js NFT)
     'argon2',
     'sharp',
     'pdfkit',
@@ -44,12 +45,9 @@ await build({
     js: [
       `import { createRequire as __evCreateRequire } from 'node:module';`,
       `import { fileURLToPath as __evFileURLToPath } from 'node:url';`,
-      `import { dirname as __evDirname, resolve as __evResolve } from 'node:path';`,
-      `import { existsSync as __evExistsSync } from 'node:fs';`,
+      `import { dirname as __evDirname } from 'node:path';`,
       `const __evApiRequire = __evCreateRequire(import.meta.url);`,
-      `const __evWebPkg = __evResolve(process.cwd(), 'package.json');`,
-      `const __evWebRequire = __evExistsSync(__evWebPkg) ? __evCreateRequire(__evWebPkg) : null;`,
-      `const require = (id) => { try { return __evApiRequire(id); } catch (err) { if (__evWebRequire) return __evWebRequire(id); throw err; } };`,
+      `const require = (id) => { const pre = globalThis.__evlentiaExternals?.[id]; return pre !== undefined ? pre : __evApiRequire(id); };`,
       `const __filename = __evFileURLToPath(import.meta.url);`,
       `const __dirname = __evDirname(__filename);`,
     ].join('\n'),

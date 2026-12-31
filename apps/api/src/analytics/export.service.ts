@@ -252,7 +252,9 @@ export class ExportService {
     },
     opts: { pageSize: 'A4' | 'LETTER'; orientation: 'PORTRAIT' | 'LANDSCAPE'; generatedBy: string },
   ): Promise<Buffer> {
-    const { default: PDFDocument } = await import('pdfkit');
+    const loadPdfkit = (globalThis as { __evlentiaExternals?: { loadPdfkit?: () => Promise<any> } })
+      .__evlentiaExternals?.loadPdfkit;
+    const PDFDocument = loadPdfkit ? await loadPdfkit() : (await import('pdfkit')).default;
     return new Promise<Buffer>((resolve, reject) => {
       const doc = new PDFDocument({
         size: opts.pageSize,
