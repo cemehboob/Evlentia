@@ -226,13 +226,16 @@ export class CreditsService {
     return tx.creditWallet.findUniqueOrThrow({ where: { organizationId } });
   }
 
+  private static readonly TX_OPTS = { maxWait: 10_000, timeout: 20_000 };
+
   private async syncWalletTx(
     tx: Prisma.TransactionClient,
     organizationId: string,
     now = new Date(),
+    preloadedPolicy?: Awaited<ReturnType<CreditsService['getEffectivePolicy']>>['policy'],
   ) {
     const wallet = await this.lockWalletTx(tx, organizationId);
-    const { policy } = await this.getEffectivePolicy(organizationId);
+    const policy = preloadedPolicy ?? (await this.getEffectivePolicy(organizationId)).policy;
     const today = localDayKey(now, policy.resetTimezone);
 
     // 1. Expire any grants whose expiresAt <= now (including previous days' DAILY_FREE grants)
@@ -274,8 +277,9 @@ export class CreditsService {
     }
 
     // 2. Grant today's non-accumulating daily free quota idempotently (unique [organizationId, grantDayKey])
-    const effectiveDailyQuota =
-      'effectiveDailyQuota' in policy ? policy.effectiveDailyQuota : policy.dailyFreeQuota;
+    const effectiveDailyQuota = Number(
+      'effectiveDailyQuota' in policy ? policy.effectiveDailyQuota : policy.dailyFreeQuota,
+    );
     if (policy.dailyFreeEnabled && effectiveDailyQuota > 0) {
       const existingToday = await tx.creditGrant.findUnique({
         where: { organizationId_grantDayKey: { organizationId, grantDayKey: today } },
@@ -350,8 +354,10 @@ export class CreditsService {
 
   async getOrgWallet(organizationId: string) {
     const now = new Date();
-    const result = await this.prisma.client.$transaction((tx) =>
-      this.syncWalletTx(tx, organizationId, now),
+    const { policy: preloadedPolicy } = await this.getEffectivePolicy(organizationId);
+    const result = await this.prisma.client.$transaction(
+      (tx) => this.syncWalletTx(tx, organizationId, now, preloadedPolicy),
+      CreditsService.TX_OPTS,
     );
 
     const [activeGrants, recentTransactions, org] = await Promise.all([
@@ -477,6 +483,7 @@ export class CreditsService {
   }) {
     const count = Math.max(1, Math.floor(params.ticketCount));
     const now = new Date();
+    const { policy: preloadedPolicy } = await this.getEffectivePolicy(params.organizationId);
 
     return this.prisma.client.$transaction(async (tx) => {
       if (params.idempotencyKey) {
@@ -486,7 +493,12 @@ export class CreditsService {
         if (existingTx) return { alreadyProcessed: true, consumed: 0 };
       }
 
-      const { wallet, policy, today } = await this.syncWalletTx(tx, params.organizationId, now);
+      const { wallet, policy, today } = await this.syncWalletTx(
+        tx,
+        params.organizationId,
+        now,
+        preloadedPolicy,
+      );
 
       // Compute credits needed based on unitMode (TICKETS vs CREDITS)
       let weight = 1;
@@ -585,7 +597,7 @@ export class CreditsService {
       });
 
       return { alreadyProcessed: false, consumed: needed, draws };
-    });
+    }, CreditsService.TX_OPTS);
   }
 
   async returnCreditsOnCancel(params: {
@@ -652,8 +664,9 @@ export class CreditsService {
 
   async claimWelcomeBonus(organizationId: string, actorId: string, req: Request) {
     const now = new Date();
+    const { policy: preloadedPolicy } = await this.getEffectivePolicy(organizationId);
     const res = await this.prisma.client.$transaction(async (tx) => {
-      const { wallet, policy } = await this.syncWalletTx(tx, organizationId, now);
+      const { wallet, policy } = await this.syncWalletTx(tx, organizationId, now, preloadedPolicy);
       if (policy.welcomeBonusCredits <= 0) {
         throw new BadRequestException('Welcome bonus is currently disabled by platform policy');
       }
@@ -703,7 +716,7 @@ export class CreditsService {
         },
       });
       return { granted: policy.welcomeBonusCredits, expiresAt };
-    });
+    }, CreditsService.TX_OPTS);
 
     await this.audit.log({
       actorId,
@@ -902,8 +915,9 @@ export class CreditsService {
       .toString('hex')
       .toUpperCase()}`;
 
+    const { policy: preloadedPolicy } = await this.getEffectivePolicy(organizationId);
     const result = await this.prisma.client.$transaction(async (tx) => {
-      const { wallet, policy } = await this.syncWalletTx(tx, organizationId, now);
+      const { wallet, policy } = await this.syncWalletTx(tx, organizationId, now, preloadedPolicy);
       const isFirstPurchase = !wallet.firstPurchaseBonusClaimedAt;
       const bonusCredits =
         isFirstPurchase && policy.firstPurchaseBonusPct > 0
@@ -1015,7 +1029,7 @@ export class CreditsService {
       });
 
       return purchase;
-    });
+    }, CreditsService.TX_OPTS);
 
     await this.audit.log({
       actorId,
@@ -1104,8 +1118,9 @@ export class CreditsService {
     req: Request,
   ) {
     const now = new Date();
+    const { policy: preloadedPolicy } = await this.getEffectivePolicy(organizationId);
     const res = await this.prisma.client.$transaction(async (tx) => {
-      const { wallet } = await this.syncWalletTx(tx, organizationId, now);
+      const { wallet } = await this.syncWalletTx(tx, organizationId, now, preloadedPolicy);
       const currentTotal =
         wallet.dailyFreeRemaining + wallet.promotionalBalance + wallet.purchasedBalance;
 
@@ -1140,6 +1155,13 @@ export class CreditsService {
             actorId,
             reason: input.reason,
           },
+        });
+        return tx.creditWallet.update({
+          where: { id: wallet.id },
+          data:
+            input.bucket === 'PURCHASED'
+              ? { purchasedBalance: { increment: input.amount } }
+              : { promotionalBalance: { increment: input.amount } },
         });
       } else {
         const deductTotal = Math.abs(input.amount);
@@ -1182,11 +1204,15 @@ export class CreditsService {
             reason: input.reason,
           },
         });
+        return tx.creditWallet.update({
+          where: { id: wallet.id },
+          data:
+            input.bucket === 'PURCHASED'
+              ? { purchasedBalance: { decrement: deductTotal } }
+              : { promotionalBalance: { decrement: deductTotal } },
+        });
       }
-
-      const synced = await this.syncWalletTx(tx, organizationId, now);
-      return synced.wallet;
-    });
+    }, CreditsService.TX_OPTS);
 
     await this.audit.log({
       actorId,

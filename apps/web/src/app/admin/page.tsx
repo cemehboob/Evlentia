@@ -369,266 +369,17 @@ export default function AdminPortalPage() {
     }
   };
 
-  if (checking) {
-    return <div className="min-h-screen flex items-center justify-center text-sm">Loading...</div>;
-  }
+  useEffect(() => {
+    if (!checking && !authed) {
+      window.location.replace('/auth/login');
+    }
+  }, [checking, authed]);
 
-  if (!authed) {
+  if (checking || !authed) {
     return (
-      <main className="min-h-screen flex items-center justify-center p-4 bg-[#0B2472]">
-        <div className="ev-card p-8 w-full max-w-md space-y-6">
-          <div className="flex items-center gap-3">
-            <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-9 w-auto" />
-            <span className="px-2 py-0.5 rounded bg-[#0B2472] text-white text-xs font-bold">
-              ADMIN PORTAL
-            </span>
-          </div>
-          <div>
-            <h1 className="text-xl font-bold">
-              {mfaQr
-                ? 'Enrol administrator MFA'
-                : challengeToken
-                  ? 'Enter MFA code'
-                  : authStep === 'forgot'
-                    ? 'Reset administrator password'
-                    : authStep === 'reset'
-                      ? 'Set up a new password'
-                      : 'Administrator sign in'}
-            </h1>
-            <p className="text-xs text-[var(--ev-muted)] mt-1">
-              {authStep === 'forgot'
-                ? 'Enter your admin email to receive a 6-digit password reset code.'
-                : authStep === 'reset'
-                  ? 'Enter the 6-digit code sent to your email and choose your new password.'
-                  : 'Multi-factor authentication is mandatory for all platform administrators.'}
-            </p>
-          </div>
-
-          {authError && (
-            <div className="rounded-lg bg-[#C62828]/10 border border-[#C62828]/30 p-3 text-xs text-[#C62828] font-medium">
-              {authError}
-            </div>
-          )}
-          {authNotice && (
-            <div className="rounded-lg bg-emerald-100 border border-emerald-500/40 p-3 text-xs text-emerald-950 font-medium">
-              ✓ {authNotice}
-            </div>
-          )}
-
-          {authStep === 'login' && (
-            <form onSubmit={handleLogin} className="space-y-4">
-              {!challengeToken ? (
-                <>
-                  <input
-                    type="email"
-                    className="ev-input"
-                    placeholder="Admin email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                  />
-                  <div className="space-y-1">
-                    <input
-                      type="password"
-                      className="ev-input"
-                      placeholder="Password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      required
-                    />
-                    <div className="text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAuthError(null);
-                          setAuthNotice(null);
-                          setAuthStep('forgot');
-                        }}
-                        className="text-xs text-[var(--ev-blue)] hover:underline font-medium"
-                      >
-                        Forgot / Reset password?
-                      </button>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  {mfaQr && (
-                    <div className="space-y-2 text-center">
-                      <img
-                        src={mfaQr.qrDataUrl}
-                        alt="TOTP QR code"
-                        className="w-44 h-44 mx-auto border rounded-lg p-2 bg-white"
-                      />
-                      <p className="text-[11px] font-mono break-all text-[var(--ev-muted)]">
-                        Secret: {mfaQr.secret}
-                      </p>
-                    </div>
-                  )}
-                  <input
-                    className="ev-input font-mono text-center text-lg tracking-widest"
-                    placeholder="6-digit code"
-                    maxLength={6}
-                    value={mfaCode}
-                    onChange={(e) => setMfaCode(e.target.value)}
-                    required
-                  />
-                </>
-              )}
-              <button type="submit" className="ev-btn-primary w-full">
-                {challengeToken ? 'Verify & enter' : 'Continue'}
-              </button>
-            </form>
-          )}
-
-          {authStep === 'forgot' && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setAuthError(null);
-                setAuthNotice(null);
-                try {
-                  await adminFetch('/auth/forgot-password', {
-                    method: 'POST',
-                    json: { email },
-                  });
-                  setAuthNotice(
-                    `If an admin account exists for ${email}, a 6-digit reset code has been sent by email.`,
-                  );
-                  setAuthStep('reset');
-                } catch (err) {
-                  setAuthError(err instanceof Error ? err.message : 'Unable to send reset code');
-                }
-              }}
-              className="space-y-4"
-            >
-              <input
-                type="email"
-                className="ev-input"
-                placeholder="Admin email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-              <button type="submit" className="ev-btn-primary w-full">
-                Send reset code to email
-              </button>
-              <div className="flex items-center justify-between text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthStep('login');
-                  }}
-                  className="text-[var(--ev-muted)] hover:underline"
-                >
-                  ← Back to sign in
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthStep('reset');
-                  }}
-                  className="text-[var(--ev-blue)] hover:underline font-medium"
-                >
-                  Already have a code?
-                </button>
-              </div>
-            </form>
-          )}
-
-          {authStep === 'reset' && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setAuthError(null);
-                setAuthNotice(null);
-                if (newPassword !== confirmPassword) {
-                  setAuthError('New password and confirmation do not match.');
-                  return;
-                }
-                try {
-                  await adminFetch('/auth/reset-password', {
-                    method: 'POST',
-                    json: { email, code: resetCode.trim(), password: newPassword },
-                  });
-                  setPassword('');
-                  setResetCode('');
-                  setNewPassword('');
-                  setConfirmPassword('');
-                  setAuthNotice('Password updated! Sign in with your new password.');
-                  setAuthStep('login');
-                } catch (err) {
-                  setAuthError(err instanceof Error ? err.message : 'Password reset failed');
-                }
-              }}
-              className="space-y-3"
-            >
-              <input
-                type="email"
-                className="ev-input"
-                placeholder="Admin email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-              <input
-                inputMode="numeric"
-                maxLength={6}
-                className="ev-input font-mono text-center text-lg tracking-widest"
-                placeholder="6-digit email code"
-                value={resetCode}
-                onChange={(e) => setResetCode(e.target.value)}
-                required
-              />
-              <input
-                type="password"
-                minLength={10}
-                className="ev-input"
-                placeholder="New password (min 10 chars, letter + number)"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-              />
-              <input
-                type="password"
-                minLength={10}
-                className="ev-input"
-                placeholder="Confirm new password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
-              />
-              <button type="submit" className="ev-btn-primary w-full">
-                Save new password
-              </button>
-              <div className="flex items-center justify-between text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthStep('forgot');
-                  }}
-                  className="text-[var(--ev-blue)] hover:underline"
-                >
-                  Resend code
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    setAuthStep('login');
-                  }}
-                  className="text-[var(--ev-muted)] hover:underline"
-                >
-                  ← Back to sign in
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      </main>
+      <div className="min-h-screen flex items-center justify-center text-sm">
+        {checking ? 'Loading...' : 'Redirecting to sign in...'}
+      </div>
     );
   }
 
@@ -700,7 +451,7 @@ export default function AdminPortalPage() {
             onClick={async () => {
               setMobileNavOpen(false);
               await adminFetch('/auth/logout', { method: 'POST' }).catch(() => {});
-              setAuthed(false);
+              window.location.href = '/';
             }}
             className="w-full mt-2 px-3 py-2 rounded-lg border border-white/25 text-xs font-semibold hover:bg-white/10 min-h-[44px]"
           >
@@ -742,7 +493,7 @@ export default function AdminPortalPage() {
           type="button"
           onClick={async () => {
             await adminFetch('/auth/logout', { method: 'POST' }).catch(() => {});
-            setAuthed(false);
+            window.location.href = '/';
           }}
           className="px-3 py-2 rounded-lg border border-white/25 text-xs font-semibold hover:bg-white/10 min-h-[44px]"
         >
