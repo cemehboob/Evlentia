@@ -262,8 +262,8 @@ export function OrganizerShell({
           <div className="space-y-6">
             <Link
               href="/organizer"
-              className={`flex items-center justify-center gap-2 ${
-                menuStyle === 'compact' ? '' : 'lg:justify-start'
+              className={`flex flex-col gap-2 ${
+                menuStyle === 'compact' ? 'items-center' : 'items-center lg:items-start'
               }`}
               title={primaryOrg?.name ?? 'Organizer Portal'}
             >
@@ -274,25 +274,27 @@ export function OrganizerShell({
                   className={
                     menuStyle === 'compact'
                       ? 'max-h-9 max-w-full w-auto object-contain rounded-md bg-white px-1 py-0.5'
-                      : 'h-9 lg:h-10 max-w-full lg:max-w-[140px] w-auto object-contain rounded-md bg-white px-1.5 py-0.5'
+                      : 'h-10 max-w-full w-auto object-contain rounded-md bg-white px-2 py-1'
                   }
                 />
               ) : (
                 <span
-                  className={`inline-flex items-center justify-center h-9 px-2 rounded-md bg-[#0A6CF0]/15 text-[var(--ev-blue)] font-bold text-xs truncate max-w-full ${
-                    menuStyle === 'compact' ? '' : 'lg:text-sm lg:max-w-[140px]'
+                  className={`inline-flex items-center rounded-md bg-[#0A6CF0]/15 text-[var(--ev-blue)] font-bold leading-snug ${
+                    menuStyle === 'compact'
+                      ? 'justify-center h-9 px-1.5 text-[11px] truncate max-w-full'
+                      : 'w-full px-2.5 py-2 text-xs lg:text-sm break-words'
                   }`}
                 >
                   {primaryOrg?.name
                     ? menuStyle === 'compact'
                       ? primaryOrg.name.slice(0, 6)
-                      : primaryOrg.name.slice(0, 18)
-                    : 'Org'}
+                      : primaryOrg.name
+                    : 'Organization'}
                 </span>
               )}
               {menuStyle !== 'compact' && (
                 <span
-                  className="hidden lg:inline-block px-2 py-0.5 rounded bg-[#0A6CF0] text-white text-[11px] font-semibold leading-tight truncate max-w-[140px]"
+                  className="hidden lg:block w-full px-2.5 py-1 rounded bg-[#0A6CF0] text-white text-xs font-semibold leading-snug break-words"
                   title={organizerIdentityLabel}
                 >
                   {organizerIdentityLabel}
@@ -481,16 +483,16 @@ export function OrganizerShell({
                 onSaved={setDisplayPreferences}
               />
             )}
-            {user && (
+            {user && menuStyle === 'topbar' && (
               <button
                 type="button"
                 onClick={async () => {
                   await logout();
                   router.push('/auth/login');
                 }}
-                className="sm:hidden ev-btn-secondary !min-h-[36px] !px-2.5 text-xs"
+                className="ev-btn-secondary !min-h-[36px] !px-2.5 text-xs"
               >
-                Out
+                Sign out
               </button>
             )}
             {actions}
