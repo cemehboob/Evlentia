@@ -107,6 +107,7 @@ export default function AdminPortalPage() {
   const [reviewingOrg, setReviewingOrg] = useState<any | null>(null);
   const [reviewNote, setReviewNote] = useState('');
   const [adminPrefs, setAdminPrefs] = useState<DisplayPreferences>(DEFAULT_DISPLAY_PREFERENCES);
+  const [adminUser, setAdminUser] = useState<{ name: string; email: string; platformRole: string } | null>(null);
   const [uiControls, setUiControls] = useState<UiControls>(DEFAULT_UI_CONTROLS);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [adminCurPw, setAdminCurPw] = useState('');
@@ -300,6 +301,11 @@ export default function AdminPortalPage() {
   useEffect(() => {
     if (authed) {
       loadSection(section);
+      adminFetch<{ user?: { name: string; email: string; platformRole: string } }>('/auth/me')
+        .then((me) => {
+          if (me?.user) setAdminUser(me.user);
+        })
+        .catch(() => {});
       adminFetch<{ preferences: DisplayPreferences; uiControls: UiControls }>('/auth/preferences')
         .then((res) => {
           setAdminPrefs(res.preferences);
@@ -632,14 +638,25 @@ export default function AdminPortalPage() {
   ];
 
   const adminMenuStyle = adminPrefs.menuStyle ?? 'sidebar';
+  const adminRoleLabel =
+    adminUser?.platformRole === 'SUPER_ADMIN'
+      ? 'Super Admin'
+      : adminUser?.platformRole === 'SUPPORT'
+        ? 'Support'
+        : 'Admin';
+  const adminIdentityLabel = adminUser?.name
+    ? `${adminUser.name} (${adminRoleLabel})`
+    : adminRoleLabel;
 
   return (
     <div className={`min-h-screen flex flex-col ${adminMenuStyle === 'topbar' ? '' : 'md:flex-row'}`}>
       {/* Mobile / small-tablet top bar (< md) */}
       <div className="md:hidden sticky top-0 z-30 bg-[#0B2472] text-white px-4 py-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-7 w-auto bg-white rounded px-1.5 py-0.5" />
-          <span className="text-xs font-bold tracking-wider uppercase text-[#FF9A00]">Admin</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-7 w-auto bg-white rounded px-1.5 py-0.5 shrink-0" />
+          <span className="text-xs font-bold text-[#FF9A00] truncate" title={adminIdentityLabel}>
+            {adminIdentityLabel}
+          </span>
         </div>
         <button
           type="button"
@@ -689,9 +706,11 @@ export default function AdminPortalPage() {
         }`}
       >
         <div className="space-y-6">
-          <div className="flex items-center gap-2">
-            <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-8 w-auto bg-white rounded px-1.5 py-0.5" />
-            <span className="text-xs font-bold tracking-wider uppercase text-[#FF9A00]">Admin</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-8 w-auto bg-white rounded px-1.5 py-0.5 shrink-0" />
+            <span className="text-xs font-bold text-[#FF9A00] leading-tight break-words" title={adminIdentityLabel}>
+              {adminIdentityLabel}
+            </span>
           </div>
           <nav className="space-y-1">
             {navItems.map(([k, label]) => (
@@ -725,9 +744,11 @@ export default function AdminPortalPage() {
       <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-6xl w-full min-w-0 space-y-6">
         {adminMenuStyle === 'topbar' && (
           <div className="hidden md:flex bg-[#0B2472] text-white rounded-xl p-3 flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-7 w-auto bg-white rounded px-1.5 py-0.5" />
-              <span className="text-xs font-bold uppercase text-[#FF9A00]">Admin</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-7 w-auto bg-white rounded px-1.5 py-0.5 shrink-0" />
+              <span className="text-xs font-bold text-[#FF9A00] truncate" title={adminIdentityLabel}>
+                {adminIdentityLabel}
+              </span>
             </div>
             <div className="flex flex-wrap gap-1">
               {navItems.map(([k, label]) => (

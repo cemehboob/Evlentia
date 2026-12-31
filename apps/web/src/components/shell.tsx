@@ -221,6 +221,14 @@ export function OrganizerShell({
     useAuth();
   const router = useRouter();
   const primaryOrg = memberships[0]?.organization ?? null;
+  const orgRoleRaw = memberships[0]?.role;
+  const orgRoleLabel =
+    orgRoleRaw === 'OWNER' || !orgRoleRaw
+      ? 'Organizer'
+      : orgRoleRaw.charAt(0) + orgRoleRaw.slice(1).toLowerCase();
+  const organizerIdentityLabel = user?.name
+    ? `${user.name} (${orgRoleLabel})`
+    : orgRoleLabel;
   const menuStyle = displayPreferences.menuStyle ?? 'sidebar';
   const isAdmin = user?.platformRole === 'SUPER_ADMIN' || user?.platformRole === 'SUPPORT';
 
@@ -283,8 +291,11 @@ export function OrganizerShell({
                 </span>
               )}
               {menuStyle !== 'compact' && (
-                <span className="hidden lg:inline px-1.5 py-0.5 rounded bg-[#0A6CF0] text-white text-[10px] font-bold uppercase shrink-0">
-                  Organizer
+                <span
+                  className="hidden lg:inline-block px-2 py-0.5 rounded bg-[#0A6CF0] text-white text-[11px] font-semibold leading-tight truncate max-w-[140px]"
+                  title={organizerIdentityLabel}
+                >
+                  {organizerIdentityLabel}
                 </span>
               )}
             </Link>
@@ -405,9 +416,15 @@ export function OrganizerShell({
                 />
               ) : (
                 <span className="inline-flex items-center justify-center h-8 px-2.5 rounded-md bg-[#0A6CF0]/15 text-[var(--ev-blue)] font-bold text-sm">
-                  {primaryOrg?.name ?? 'Organizer'}
+                  {primaryOrg?.name ?? 'Org'}
                 </span>
               )}
+              <span
+                className="px-2 py-0.5 rounded bg-[#0A6CF0] text-white text-xs font-semibold truncate max-w-[180px]"
+                title={organizerIdentityLabel}
+              >
+                {organizerIdentityLabel}
+              </span>
             </Link>
             <nav className="flex flex-wrap items-center gap-1.5">
               {nav.map((item) => {
