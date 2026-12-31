@@ -49,6 +49,14 @@ function loadApiModule(): Promise<ApiModule> {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Static NFT trace hints so Vercel bundles these 3 native/asset packages
+  // (plus all their transitive .pnpm dependencies) alongside serverless.mjs.
+  if (process.env.__EVLENTIA_NFT_TRACE === '1') {
+    void import('argon2');
+    void import('sharp');
+    // @ts-expect-error -- runtime-only NFT trace hint for external pdfkit
+    void import('pdfkit');
+  }
   try {
     const api = await loadApiModule();
     await api.handleApiRequest(req, res);

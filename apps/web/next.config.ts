@@ -34,19 +34,7 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
   outputFileTracingIncludes: {
     '/api/**/*': [
-      '../api/dist/**/*',
-      '../api/package.json',
-      '../api/node_modules/**/*',
-      '../../packages/db/dist/**/*',
-      '../../packages/db/package.json',
-      '../../packages/db/src/generated/**/*',
-      '../../packages/db/node_modules/**/*',
-      '../../packages/adapters/dist/**/*',
-      '../../packages/adapters/package.json',
-      '../../packages/adapters/node_modules/**/*',
-      '../../packages/contracts/dist/**/*',
-      '../../packages/contracts/package.json',
-      '../../packages/contracts/node_modules/**/*',
+      '../api/dist/serverless.mjs',
     ],
   },
   experimental: {

@@ -1,54 +1,29 @@
 import { build } from 'esbuild';
 
-// NestJS 12 core packages are pure ESM ("type": "module").
-// Hoist them to top-level ESM `import` statements and bundle CJS NestJS plugins
-// (@nestjs/throttler, @nestjs/swagger) so their internal require('@nestjs/common')
-// resolves through `__evEsmMap` even when Node's require(esm) is disabled.
-const esmPackages = [
-  '@nestjs/core',
-  '@nestjs/common',
-  '@nestjs/platform-express',
-];
-
-const hoistedImports = esmPackages
-  .map((pkg, i) => `import * as __esm_pkg_${i} from ${JSON.stringify(pkg)};`)
-  .join('\n');
-
-const esmPackageMap = esmPackages
-  .map((pkg, i) => `  ${JSON.stringify(pkg)}: __esm_pkg_${i},`)
-  .join('\n');
-
+// Bundle the entire NestJS + Prisma + Express API into a single self-contained
+// strict-ESM serverless file (`dist/serverless.mjs`).
+//
+// Why bundle all pure-JS dependencies?
+// 1. Eliminates ERR_REQUIRE_ESM on Vercel (NestJS 12 is pure ESM, while its
+//    plugins like @nestjs/throttler are CJS).
+// 2. Eliminates missing transitive pnpm symlink errors on Vercel Serverless
+//    Functions (e.g. `Cannot find package 'reflect-metadata'`).
+// 3. Only native binary / disk-asset packages (`argon2`, `sharp`, `pdfkit`)
+//    remain external, and are traced directly by Next.js NFT via apps/web.
 await build({
   entryPoints: ['dist/serverless.js'],
   bundle: true,
   platform: 'node',
+  target: 'node20',
   format: 'esm',
+  mainFields: ['module', 'main'],
   external: [
-    ...esmPackages,
-    '@eventora/db',
-    '@eventora/adapters',
-    '@eventora/contracts',
-    '@prisma/*',
+    // Native addons & disk-asset packages (traced by Next.js in apps/web)
     'argon2',
     'sharp',
     'pdfkit',
-    'exceljs',
-    'qrcode',
-    'nodemailer',
-    'pg',
-    'pg-boss',
-    'mysql2',
-    'mariadb',
-    'helmet',
-    'cookie-parser',
-    'reflect-metadata',
-    'rxjs',
-    'rxjs/*',
-    'express',
-    'dotenv',
-    'zod',
-    'libphonenumber-js',
-    // Optional NestJS / Swagger peer deps not used by Evlentia
+    // Optional native/peer dependencies not used at runtime
+    'pg-native',
     '@fastify/*',
     'fastify',
     'fastify-swagger',
@@ -61,21 +36,24 @@ await build({
     '@nestjs/websockets/*',
     '@nestjs/platform-fastify',
     'swagger-ui-express',
+    'swagger-ui-dist',
+    'swagger-ui-dist/*',
   ],
   outfile: 'dist/serverless.mjs',
   banner: {
     js: [
       `import { createRequire as __evCreateRequire } from 'node:module';`,
       `import { fileURLToPath as __evFileURLToPath } from 'node:url';`,
-      `import { dirname as __evDirname } from 'node:path';`,
-      hoistedImports,
-      `const __evBaseRequire = __evCreateRequire(import.meta.url);`,
-      `const __evEsmMap = {\n${esmPackageMap}\n};`,
-      `const require = (id) => (Object.prototype.hasOwnProperty.call(__evEsmMap, id) ? __evEsmMap[id] : __evBaseRequire(id));`,
+      `import { dirname as __evDirname, resolve as __evResolve } from 'node:path';`,
+      `import { existsSync as __evExistsSync } from 'node:fs';`,
+      `const __evApiRequire = __evCreateRequire(import.meta.url);`,
+      `const __evWebPkg = __evResolve(process.cwd(), 'package.json');`,
+      `const __evWebRequire = __evExistsSync(__evWebPkg) ? __evCreateRequire(__evWebPkg) : null;`,
+      `const require = (id) => { try { return __evApiRequire(id); } catch (err) { if (__evWebRequire) return __evWebRequire(id); throw err; } };`,
       `const __filename = __evFileURLToPath(import.meta.url);`,
       `const __dirname = __evDirname(__filename);`,
     ].join('\n'),
   },
 });
 
-console.log('✓ Bundled strict-ESM serverless entrypoint: dist/serverless.mjs');
+console.log('✓ Bundled self-contained strict-ESM serverless entrypoint: dist/serverless.mjs');
