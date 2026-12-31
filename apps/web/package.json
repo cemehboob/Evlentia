@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@eventora/api": "workspace:*",
     "@eventora/contracts": "workspace:*",
     "@eventora/i18n": "workspace:*",
     "echarts": "6.1.0",

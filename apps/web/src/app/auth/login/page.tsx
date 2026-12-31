@@ -31,9 +31,9 @@ function LoginContent() {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    const mode = searchParams.get('mode');
-    const qEmail = searchParams.get('email');
-    const qCode = searchParams.get('code');
+    const mode = searchParams?.get('mode');
+    const qEmail = searchParams?.get('email');
+    const qCode = searchParams?.get('code');
     if (qEmail) setEmail(qEmail);
     if (qCode) setResetCode(qCode);
     if (mode === 'reset') setStep('reset');

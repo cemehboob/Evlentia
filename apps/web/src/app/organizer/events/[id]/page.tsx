@@ -144,10 +144,11 @@ function utcToLocalInput(iso: string, timeZone: string): string {
 }
 
 export default function ManageEventPage() {
-  const { id } = useParams<{ id: string }>();
+  const routeParams = useParams<{ id: string }>();
+  const id = routeParams?.id ?? '';
   const search = useSearchParams();
   const { memberships } = useAuth();
-  const orgId = search.get('orgId') ?? memberships[0]?.organization.id ?? '';
+  const orgId = search?.get('orgId') ?? memberships[0]?.organization.id ?? '';
 
   const [tab, setTab] = useState<
     'overview' | 'edit' | 'tickets' | 'sessions' | 'fields' | 'attendees' | 'checkin' | 'growth'

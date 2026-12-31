@@ -41,7 +41,7 @@ function WizardContent() {
   const router = useRouter();
   const params = useSearchParams();
   const { user, memberships, loading } = useAuth();
-  const orgId = params.get('orgId') ?? memberships[0]?.organization.id ?? '';
+  const orgId = params?.get('orgId') ?? memberships[0]?.organization.id ?? '';
 
   const [step, setStep] = useState(1);
   const [title, setTitle] = useState('');

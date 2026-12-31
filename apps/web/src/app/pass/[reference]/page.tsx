@@ -52,10 +52,11 @@ interface VerificationGate {
 }
 
 export default function DigitalPassPage() {
-  const { reference } = useParams<{ reference: string }>();
+  const routeParams = useParams<{ reference: string }>();
+  const reference = routeParams?.reference ?? '';
   const searchParams = useSearchParams();
-  const token = searchParams.get('t') ?? '';
-  const transferToken = searchParams.get('transfer') ?? '';
+  const token = searchParams?.get('t') ?? '';
+  const transferToken = searchParams?.get('transfer') ?? '';
 
   const [data, setData] = useState<PassData | null>(null);
   const [gate, setGate] = useState<VerificationGate | null>(null);

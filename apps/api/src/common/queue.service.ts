@@ -25,7 +25,8 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit() {
-    if (env.isTest || process.env.DISABLE_QUEUE === 'true') return;
+    // Run email/SMS inline in tests, serverless (Vercel), or when queue is explicitly disabled
+    if (env.isTest || process.env.VERCEL === '1' || process.env.DISABLE_QUEUE === 'true') return;
     this.enabled = true;
     console.log(`[outbox] Transactional OutboxQueue active (${env.dbProvider} / ${env.dbMode})`);
   }

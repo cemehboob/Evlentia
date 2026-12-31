@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "commonjs",
+  "main": "dist/serverless.js",
+  "types": "./serverless.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsc -p tsconfig.build.json && node --enable-source-maps --watch-path=dist dist/main.js & tsc -p tsconfig.build.json --watch --preserveWatchOutput",

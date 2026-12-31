@@ -29,7 +29,7 @@ interface Member {
 function OrgSettingsContent() {
   const search = useSearchParams();
   const { memberships, refresh } = useAuth();
-  const orgId = search.get('orgId') ?? memberships[0]?.organization.id ?? '';
+  const orgId = search?.get('orgId') ?? memberships[0]?.organization.id ?? '';
 
   const [org, setOrg] = useState<OrgDetail | null>(null);
   const [members, setMembers] = useState<Member[]>([]);

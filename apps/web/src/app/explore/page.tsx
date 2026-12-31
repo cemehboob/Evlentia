@@ -28,8 +28,8 @@ interface EventItem {
 
 function ExploreContent() {
   const searchParams = useSearchParams();
-  const [q, setQ] = useState(searchParams.get('q') ?? '');
-  const [category, setCategory] = useState(searchParams.get('category') ?? '');
+  const [q, setQ] = useState(searchParams?.get('q') ?? '');
+  const [category, setCategory] = useState(searchParams?.get('category') ?? '');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [items, setItems] = useState<EventItem[]>([]);

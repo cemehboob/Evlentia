@@ -26,12 +26,11 @@ export const env = {
     process.env.AUTH_TOKEN_SECRET ?? 'dev-only-fallback-secret-change-in-production-32ch',
   mfaEncryptionKey:
     process.env.MFA_ENCRYPTION_KEY ?? 'dev-only-mfa-encryption-key-32-chars!!',
-  cookieSecure: process.env.COOKIE_SECURE === 'true',
-  storageLocalDir: path.resolve(
-    __dirname,
-    '../../../..',
-    process.env.STORAGE_LOCAL_DIR ?? '.data/uploads',
-  ),
+  cookieSecure: process.env.COOKIE_SECURE === 'true' || process.env.VERCEL === '1',
+  storageLocalDir:
+    process.env.VERCEL === '1'
+      ? '/tmp/evlentia-uploads'
+      : path.resolve(__dirname, '../../../..', process.env.STORAGE_LOCAL_DIR ?? '.data/uploads'),
   emailProvider: (process.env.EMAIL_PROVIDER ?? 'sandbox').trim().toLowerCase(),
   emailFrom: process.env.EMAIL_FROM ?? 'Evlentia <no-reply@evlentia.local>',
   smtpHost: (process.env.SMTP_HOST ?? '').trim(),

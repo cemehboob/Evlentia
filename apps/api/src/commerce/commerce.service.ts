@@ -71,15 +71,19 @@ export class CommerceService {
 
     await this.adapters.storage.put(key, pngBuffer, 'image/png');
 
-    // Also save directly in the project-root Logos/ folder with each organizer's unique filename
+    // Also save directly in the project-root Logos/ folder when filesystem is writable (non-serverless)
     const logosDir = path.resolve(__dirname, '../../../../Logos');
-    await fs.mkdir(logosDir, { recursive: true });
-    await fs.writeFile(path.join(logosDir, fileName), pngBuffer);
-
-    // Clean up previous logo file for this organizer if stored in Logos/
+    try {
+      await fs.mkdir(logosDir, { recursive: true });
+      await fs.writeFile(path.join(logosDir, fileName), pngBuffer);
+      if (org.logoKey && org.logoKey.startsWith('Logos/') && org.logoKey !== key) {
+        const prevName = path.basename(org.logoKey);
+        await fs.unlink(path.join(logosDir, prevName)).catch(() => {});
+      }
+    } catch {
+      // Read-only filesystem in serverless environments (e.g. Vercel); storage adapter already persisted it.
+    }
     if (org.logoKey && org.logoKey.startsWith('Logos/') && org.logoKey !== key) {
-      const prevName = path.basename(org.logoKey);
-      await fs.unlink(path.join(logosDir, prevName)).catch(() => {});
       await this.adapters.storage.delete?.(org.logoKey).catch(() => {});
     }
 

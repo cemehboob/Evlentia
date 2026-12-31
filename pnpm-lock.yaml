@@ -374,6 +374,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@eventora/api':
+        specifier: workspace:*
+        version: link:../api
       '@eventora/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

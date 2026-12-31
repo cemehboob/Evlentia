@@ -24,12 +24,12 @@ function AnalyticsHubContent() {
   const search = useSearchParams();
   const { user, memberships, loading: authLoading } = useAuth();
 
-  const [orgId, setOrgId] = useState(search.get('orgId') ?? '');
-  const [tab, setTab] = useState<Tab>((search.get('tab') as Tab) || 'overview');
-  const [preset, setPreset] = useState(search.get('preset') ?? '30d');
-  const [eventId, setEventId] = useState(search.get('eventId') ?? '');
-  const [categoryId, setCategoryId] = useState(search.get('categoryId') ?? '');
-  const [currency, setCurrency] = useState(search.get('currency') ?? '');
+  const [orgId, setOrgId] = useState(search?.get('orgId') ?? '');
+  const [tab, setTab] = useState<Tab>((search?.get('tab') as Tab) || 'overview');
+  const [preset, setPreset] = useState(search?.get('preset') ?? '30d');
+  const [eventId, setEventId] = useState(search?.get('eventId') ?? '');
+  const [categoryId, setCategoryId] = useState(search?.get('categoryId') ?? '');
+  const [currency, setCurrency] = useState(search?.get('currency') ?? '');
 
   const [overview, setOverview] = useState<any>(null);
   const [sales, setSales] = useState<any>(null);
