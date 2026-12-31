@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatRange } from '@eventora/contracts';
-import { OrganizerShell } from '@/components/shell';
+import { PublicHeader } from '@/components/shell';
 import { EmptyState, ErrorBanner, LoadingSkeleton, StatusBadge } from '@/components/states';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/auth-provider';
@@ -62,7 +62,12 @@ export default function MyRegistrationsPage() {
   }, [authLoading, user]);
 
   return (
-    <OrganizerShell title="My registrations">
+    <div className="min-h-screen flex flex-col">
+      <PublicHeader />
+      <main className="flex-1 max-w-5xl mx-auto w-full px-4 py-8 space-y-6">
+        <div className="flex items-center justify-between gap-4">
+          <h1 className="text-2xl font-bold">My registrations</h1>
+        </div>
       {!authLoading && !user && (
         <EmptyState
           message="Sign in to view all your event registrations."
@@ -129,6 +134,7 @@ export default function MyRegistrationsPage() {
           </div>
         ))}
       </div>
-    </OrganizerShell>
+      </main>
+    </div>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { OrganizerShell } from '@/components/shell';
+import { PublicHeader } from '@/components/shell';
 import { EmptyState, ErrorBanner } from '@/components/states';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/auth-provider';
@@ -83,7 +83,10 @@ export default function ProfilePage() {
   };
 
   return (
-    <OrganizerShell title="Profile & security">
+    <div className="min-h-screen flex flex-col">
+      <PublicHeader />
+      <main className="flex-1 max-w-5xl mx-auto w-full px-4 py-8 space-y-6">
+        <h1 className="text-2xl font-bold">Profile &amp; security</h1>
       {!loading && !user && (
         <EmptyState message="Sign in to manage your profile." actionLabel="Sign in" actionHref="/auth/login" />
       )}
@@ -329,6 +332,7 @@ export default function ProfilePage() {
           </div>
         </div>
       )}
-    </OrganizerShell>
+      </main>
+    </div>
   );
 }

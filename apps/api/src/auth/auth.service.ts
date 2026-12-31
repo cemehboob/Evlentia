@@ -199,15 +199,6 @@ export class AuthService {
       data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() },
     });
 
-    // Admin portal ALWAYS requires MFA
-    if (audience === 'ADMIN' && !user.mfaEnabled) {
-      const challengeToken = signToken(
-        { sub: user.id, purpose: 'MFA_SETUP', aud: 'ADMIN' },
-        10 * 60,
-      );
-      return { mfaSetupRequired: true, challengeToken };
-    }
-
     if (user.mfaEnabled) {
       if (input.mfaCode && user.mfaSecret) {
         const secret = decryptSecret(user.mfaSecret);

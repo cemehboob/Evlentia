@@ -145,8 +145,11 @@ export class OrgScopeGuard implements CanActivate {
     });
 
     if (!membership) {
-      // Super admins with verified MFA may access any org for platform operations
-      if (req.auth.user.platformRole === 'SUPER_ADMIN' && req.auth.mfaVerified) {
+      // Super admins may access any org for platform operations
+      if (
+        req.auth.user.platformRole === 'SUPER_ADMIN' &&
+        (!req.auth.user.mfaEnabled || req.auth.mfaVerified)
+      ) {
         req.org = { organizationId: orgId, role: 'PLATFORM_ADMIN' };
         return true;
       }
@@ -201,8 +204,8 @@ export class AdminGuard implements CanActivate {
       throw new ForbiddenException('Administrator privileges required');
     }
 
-    if (!session.user.mfaEnabled || !session.mfaVerified) {
-      throw new ForbiddenException('Multi-factor authentication is required for the admin portal');
+    if (session.user.mfaEnabled && !session.mfaVerified) {
+      throw new ForbiddenException('Multi-factor authentication is required for this account');
     }
 
     const superOnly = this.reflector.getAllAndOverride<boolean>(SUPER_ADMIN_KEY, [

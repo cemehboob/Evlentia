@@ -13,7 +13,20 @@ type AuthStep = 'login' | 'forgot' | 'reset';
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, loading, refresh } = useAuth();
+  const { user, memberships, loading, refresh } = useAuth();
+
+  const resolveLandingPath = (
+    u: { platformRole?: string } | null | undefined,
+    orgCount: number,
+  ) => {
+    if (u?.platformRole === 'SUPER_ADMIN' || u?.platformRole === 'SUPPORT') {
+      return '/admin';
+    }
+    if (orgCount > 0) {
+      return '/organizer';
+    }
+    return '/account/registrations';
+  };
 
   const [step, setStep] = useState<AuthStep>('login');
   const [email, setEmail] = useState('');
@@ -42,9 +55,9 @@ function LoginContent() {
 
   useEffect(() => {
     if (!loading && user) {
-      router.replace('/account/registrations');
+      router.replace(resolveLandingPath(user, memberships.length));
     }
-  }, [loading, user, router]);
+  }, [loading, user, memberships.length, router]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,16 +66,23 @@ function LoginContent() {
     setNotice(null);
     try {
       if (mfaChallenge) {
-        await apiFetch('/auth/mfa/verify', {
+        const verified = await apiFetch<{ user?: { platformRole?: string } }>('/auth/mfa/verify', {
           method: 'POST',
           json: { challengeToken: mfaChallenge, code: mfaCode },
         });
         await refresh();
-        router.push('/account/registrations');
+        const me = await apiFetch<{ user?: { platformRole?: string }; memberships?: unknown[] }>(
+          '/auth/me',
+        ).catch(() => ({ user: verified?.user, memberships: [] }));
+        router.push(resolveLandingPath(me?.user ?? verified?.user, me?.memberships?.length ?? 0));
         return;
       }
 
-      const res = await apiFetch<{ mfaRequired?: boolean; challengeToken?: string }>('/auth/login', {
+      const res = await apiFetch<{
+        user?: { platformRole?: string };
+        mfaRequired?: boolean;
+        challengeToken?: string;
+      }>('/auth/login', {
         method: 'POST',
         json: { email, password },
       });
@@ -71,7 +91,10 @@ function LoginContent() {
         return;
       }
       await refresh();
-      router.push('/account/registrations');
+      const me = await apiFetch<{ user?: { platformRole?: string }; memberships?: unknown[] }>(
+        '/auth/me',
+      ).catch(() => ({ user: res?.user, memberships: [] }));
+      router.push(resolveLandingPath(me?.user ?? res?.user, me?.memberships?.length ?? 0));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed');
     } finally {

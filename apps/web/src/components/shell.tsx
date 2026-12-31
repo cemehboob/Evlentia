@@ -14,7 +14,7 @@ export function PublicHeader() {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const isAdmin = user?.platformRole === 'SUPER_ADMIN' || user?.platformRole === 'SUPPORT';
-  const isOrganizer = memberships.length > 0;
+  const isOrganizer = !isAdmin && memberships.length > 0;
 
   return (
     <header className="sticky top-0 z-30 bg-[var(--ev-card)]/95 backdrop-blur border-b border-[var(--ev-border)]">
@@ -34,9 +34,11 @@ export function PublicHeader() {
           <Link href="/pass/find" className="hover:text-[var(--ev-blue)]">
             Find my ticket
           </Link>
-          <Link href="/organizer" className="hover:text-[var(--ev-blue)]">
-            {isOrganizer ? 'Organizer Studio' : 'Host an event'}
-          </Link>
+          {!isAdmin && (
+            <Link href="/organizer" className="hover:text-[var(--ev-blue)]">
+              {isOrganizer ? 'Organizer Studio' : 'Host an event'}
+            </Link>
+          )}
           {isAdmin && (
             <Link
               href="/admin"
@@ -127,13 +129,15 @@ export function PublicHeader() {
           >
             Find my ticket
           </Link>
-          <Link
-            href="/organizer"
-            onClick={() => setMobileOpen(false)}
-            className="block py-2.5 px-3 rounded-lg text-sm font-medium hover:bg-[var(--ev-surface)]"
-          >
-            {isOrganizer ? 'Organizer Studio' : 'Host an event'}
-          </Link>
+          {!isAdmin && (
+            <Link
+              href="/organizer"
+              onClick={() => setMobileOpen(false)}
+              className="block py-2.5 px-3 rounded-lg text-sm font-medium hover:bg-[var(--ev-surface)]"
+            >
+              {isOrganizer ? 'Organizer Studio' : 'Host an event'}
+            </Link>
+          )}
           {isAdmin && (
             <Link
               href="/admin"
@@ -219,6 +223,16 @@ export function OrganizerShell({
   const primaryOrg = memberships[0]?.organization ?? null;
   const menuStyle = displayPreferences.menuStyle ?? 'sidebar';
   const isAdmin = user?.platformRole === 'SUPER_ADMIN' || user?.platformRole === 'SUPPORT';
+
+  React.useEffect(() => {
+    if (isAdmin) {
+      router.replace('/admin');
+    }
+  }, [isAdmin, router]);
+
+  if (isAdmin) {
+    return null;
+  }
 
   const nav = [
     { href: '/organizer', label: 'Overview', short: 'Home', icon: '◈' },
