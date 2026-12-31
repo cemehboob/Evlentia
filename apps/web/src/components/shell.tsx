@@ -8,9 +8,13 @@ import { LanguageSwitcher } from './lang-switcher';
 import { DisplayPrefsButton } from './display-prefs';
 
 export function PublicHeader() {
-  const { user, displayPreferences, uiControls, setDisplayPreferences, logout } = useAuth();
+  const { user, memberships, displayPreferences, uiControls, setDisplayPreferences, logout } =
+    useAuth();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const isAdmin = user?.platformRole === 'SUPER_ADMIN' || user?.platformRole === 'SUPPORT';
+  const isOrganizer = memberships.length > 0;
 
   return (
     <header className="sticky top-0 z-30 bg-[var(--ev-card)]/95 backdrop-blur border-b border-[var(--ev-border)]">
@@ -30,12 +34,17 @@ export function PublicHeader() {
           <Link href="/pass/find" className="hover:text-[var(--ev-blue)]">
             Find my ticket
           </Link>
-          <a href="/organizer" className="hover:text-[var(--ev-blue)]">
-            Organizer Portal
-          </a>
-          <a href="/admin" className="text-[var(--ev-muted)] hover:text-[var(--ev-blue)]">
-            Admin
-          </a>
+          <Link href="/organizer" className="hover:text-[var(--ev-blue)]">
+            {isOrganizer ? 'Organizer Studio' : 'Host an event'}
+          </Link>
+          {isAdmin && (
+            <Link
+              href="/admin"
+              className="px-2.5 py-1 rounded-md bg-[#0B2472] text-white text-xs font-bold hover:opacity-90"
+            >
+              Admin Portal
+            </Link>
+          )}
         </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
@@ -50,10 +59,16 @@ export function PublicHeader() {
           )}
           {user ? (
             <>
-              <Link href="/account/registrations" className="ev-btn-primary text-xs sm:text-sm hidden sm:inline-flex">
+              <Link
+                href="/account/registrations"
+                className="ev-btn-primary text-xs sm:text-sm hidden sm:inline-flex"
+              >
                 My passes
               </Link>
-              <Link href="/account/profile" className="ev-btn-secondary text-sm hidden md:inline-flex">
+              <Link
+                href="/account/profile"
+                className="ev-btn-secondary text-sm hidden md:inline-flex"
+              >
                 Profile
               </Link>
               <button
@@ -69,10 +84,16 @@ export function PublicHeader() {
             </>
           ) : (
             <>
-              <Link href="/auth/login" className="ev-btn-secondary text-xs sm:text-sm hidden sm:inline-flex">
+              <Link
+                href="/auth/login"
+                className="ev-btn-secondary text-xs sm:text-sm hidden sm:inline-flex"
+              >
                 Sign in
               </Link>
-              <Link href="/auth/register" className="ev-btn-cta text-xs sm:text-sm hidden sm:inline-flex">
+              <Link
+                href="/auth/register"
+                className="ev-btn-cta text-xs sm:text-sm hidden sm:inline-flex"
+              >
                 Create account
               </Link>
             </>
@@ -106,18 +127,22 @@ export function PublicHeader() {
           >
             Find my ticket
           </Link>
-          <a
+          <Link
             href="/organizer"
+            onClick={() => setMobileOpen(false)}
             className="block py-2.5 px-3 rounded-lg text-sm font-medium hover:bg-[var(--ev-surface)]"
           >
-            Organizer Portal
-          </a>
-          <a
-            href="/admin"
-            className="block py-2.5 px-3 rounded-lg text-sm font-medium text-[var(--ev-muted)] hover:bg-[var(--ev-surface)]"
-          >
-            Admin Portal
-          </a>
+            {isOrganizer ? 'Organizer Studio' : 'Host an event'}
+          </Link>
+          {isAdmin && (
+            <Link
+              href="/admin"
+              onClick={() => setMobileOpen(false)}
+              className="block py-2.5 px-3 rounded-lg text-sm font-bold text-[var(--ev-blue)] hover:bg-[var(--ev-surface)]"
+            >
+              Admin Portal
+            </Link>
+          )}
           <div className="pt-2 border-t border-[var(--ev-border)] flex flex-col gap-2">
             {user ? (
               <>
@@ -173,10 +198,10 @@ export function PublicHeader() {
 }
 
 /**
- * Adaptive workspace shell (see UI/UX Design §1):
- * - Under 600px (mobile): bottom navigation bar
- * - 600px to 1023px (tablet): compact side rail
- * - 1024px+ (desktop): full sidebar
+ * Adaptive Organizer workspace shell inside the unified single web app:
+ * - Organizer's own logo displayed at top-left (Evlentia logo stays at bottom middle of all pages)
+ * - Supports user display preference menuStyle (sidebar | compact | topbar)
+ * - Mobile (< 640px): 5-tab bottom navigation bar
  */
 export function OrganizerShell({
   children,
@@ -188,84 +213,264 @@ export function OrganizerShell({
   actions?: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const { user, logout } = useAuth();
+  const { user, memberships, displayPreferences, uiControls, setDisplayPreferences, logout } =
+    useAuth();
   const router = useRouter();
+  const primaryOrg = memberships[0]?.organization ?? null;
+  const menuStyle = displayPreferences.menuStyle ?? 'sidebar';
+  const isAdmin = user?.platformRole === 'SUPER_ADMIN' || user?.platformRole === 'SUPPORT';
 
   const nav = [
     { href: '/organizer', label: 'Overview', short: 'Home', icon: '◈' },
+    { href: '/organizer/scanner', label: 'Scan Ticket', short: 'Scan', icon: '⊞' },
     { href: '/organizer/analytics', label: 'Analytics & Reports', short: 'Reports', icon: '◔' },
     { href: '/organizer/events/new', label: 'New event', short: 'Create', icon: '+' },
     { href: '/organizer/organization', label: 'Organization', short: 'Org', icon: '❖' },
-    { href: '/account/registrations', label: 'My passes', short: 'Passes', icon: '▣' },
   ];
 
   return (
-    <div className="min-h-screen flex flex-col sm:flex-row">
-      {/* Tablet rail (600–1023px) & Desktop sidebar (1024px+) */}
-      <aside className="hidden sm:flex sm:w-20 lg:w-64 shrink-0 flex-col bg-[var(--ev-card)] border-r border-[var(--ev-border)] p-3 lg:p-5 justify-between">
-        <div className="space-y-6">
-          <Link href="/" className="flex items-center justify-center lg:justify-start">
-            <img
-              src="/EvlentiaLogo.png"
-              alt="Evlentia"
-              className="h-9 w-auto rounded-md bg-white px-1.5 py-0.5"
-            />
-          </Link>
-          <nav className="space-y-1" aria-label="Organizer navigation">
-            {nav.map((item) => {
-              const active = pathname === item.href;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex items-center justify-center lg:justify-start gap-3 min-h-[44px] px-3 rounded-xl text-sm font-medium transition ${
-                    active
-                      ? 'bg-[var(--ev-blue)] text-white'
-                      : 'hover:bg-[var(--ev-surface)]'
+    <div className={`min-h-screen flex flex-col ${menuStyle === 'topbar' ? '' : 'sm:flex-row'}`}>
+      {/* Tablet rail / Desktop sidebar (hidden when user picks Topbar menu style) */}
+      {menuStyle !== 'topbar' && (
+        <aside
+          className={`hidden sm:flex shrink-0 flex-col bg-[var(--ev-card)] border-r border-[var(--ev-border)] p-3 justify-between overflow-hidden ${
+            menuStyle === 'compact' ? 'sm:w-24' : 'sm:w-24 lg:w-64 lg:p-5'
+          }`}
+        >
+          <div className="space-y-6">
+            <Link
+              href="/organizer"
+              className={`flex items-center justify-center gap-2 ${
+                menuStyle === 'compact' ? '' : 'lg:justify-start'
+              }`}
+              title={primaryOrg?.name ?? 'Organizer Portal'}
+            >
+              {primaryOrg?.logoUrl ? (
+                <img
+                  src={primaryOrg.logoUrl}
+                  alt={primaryOrg.name}
+                  className={
+                    menuStyle === 'compact'
+                      ? 'max-h-9 max-w-full w-auto object-contain rounded-md bg-white px-1 py-0.5'
+                      : 'h-9 lg:h-10 max-w-full lg:max-w-[140px] w-auto object-contain rounded-md bg-white px-1.5 py-0.5'
+                  }
+                />
+              ) : (
+                <span
+                  className={`inline-flex items-center justify-center h-9 px-2 rounded-md bg-[#0A6CF0]/15 text-[var(--ev-blue)] font-bold text-xs truncate max-w-full ${
+                    menuStyle === 'compact' ? '' : 'lg:text-sm lg:max-w-[140px]'
                   }`}
                 >
-                  <span aria-hidden="true" className="text-base">
-                    {item.icon}
-                  </span>
-                  <span className="hidden lg:inline">{item.label}</span>
+                  {primaryOrg?.name
+                    ? menuStyle === 'compact'
+                      ? primaryOrg.name.slice(0, 6)
+                      : primaryOrg.name.slice(0, 18)
+                    : 'Org'}
+                </span>
+              )}
+              {menuStyle !== 'compact' && (
+                <span className="hidden lg:inline px-1.5 py-0.5 rounded bg-[#0A6CF0] text-white text-[10px] font-bold uppercase shrink-0">
+                  Organizer
+                </span>
+              )}
+            </Link>
+            <nav className="space-y-1.5" aria-label="Organizer navigation">
+              {nav.map((item) => {
+                const active = pathname === item.href;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    title={item.label}
+                    className={`flex items-center justify-center min-h-[44px] rounded-xl font-medium transition ${
+                      menuStyle === 'compact'
+                        ? 'flex-col gap-0.5 px-1 py-2 text-[11px]'
+                        : 'flex-col gap-0.5 px-1 py-2 text-[11px] lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-sm'
+                    } ${
+                      active
+                        ? 'bg-[var(--ev-blue)] text-white'
+                        : 'hover:bg-[var(--ev-surface)]'
+                    }`}
+                  >
+                    <span aria-hidden="true" className="text-base leading-none">
+                      {item.icon}
+                    </span>
+                    {menuStyle === 'compact' ? (
+                      <span className="truncate max-w-full">{item.short}</span>
+                    ) : (
+                      <>
+                        <span className="lg:hidden truncate max-w-full">{item.short}</span>
+                        <span className="hidden lg:inline truncate">{item.label}</span>
+                      </>
+                    )}
+                  </Link>
+                );
+              })}
+              <Link
+                href="/"
+                title="Public Storefront"
+                className={`flex items-center justify-center min-h-[40px] rounded-xl font-medium text-[var(--ev-muted)] hover:bg-[var(--ev-surface)] ${
+                  menuStyle === 'compact'
+                    ? 'flex-col gap-0.5 px-1 py-1.5 text-[10px]'
+                    : 'flex-col gap-0.5 px-1 py-1.5 text-[10px] lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-xs'
+                }`}
+              >
+                <span aria-hidden="true">↗</span>
+                {menuStyle === 'compact' ? (
+                  <span>Store</span>
+                ) : (
+                  <>
+                    <span className="lg:hidden">Store</span>
+                    <span className="hidden lg:inline">Public storefront</span>
+                  </>
+                )}
+              </Link>
+              {isAdmin && (
+                <Link
+                  href="/admin"
+                  title="Admin Portal"
+                  className={`flex items-center justify-center min-h-[40px] rounded-xl font-bold text-[var(--ev-blue)] hover:bg-[var(--ev-surface)] ${
+                    menuStyle === 'compact'
+                      ? 'flex-col gap-0.5 px-1 py-1.5 text-[10px]'
+                      : 'flex-col gap-0.5 px-1 py-1.5 text-[10px] lg:flex-row lg:justify-start lg:gap-3 lg:px-3 lg:text-xs'
+                  }`}
+                >
+                  <span aria-hidden="true">★</span>
+                  {menuStyle === 'compact' ? (
+                    <span>Admin</span>
+                  ) : (
+                    <>
+                      <span className="lg:hidden">Admin</span>
+                      <span className="hidden lg:inline">Admin Portal</span>
+                    </>
+                  )}
                 </Link>
-              );
-            })}
-          </nav>
-        </div>
-
-        {user && (
-          <div className="space-y-2 border-t border-[var(--ev-border)] pt-4">
-            <p className="hidden lg:block text-xs text-[var(--ev-muted)] truncate">
-              {user.email}
-            </p>
-            <button
-              type="button"
-              onClick={async () => {
-                await logout();
-                router.push('/');
-              }}
-              className="ev-btn-secondary w-full text-xs"
-            >
-              <span className="lg:hidden">Out</span>
-              <span className="hidden lg:inline">Sign out</span>
-            </button>
+              )}
+            </nav>
           </div>
-        )}
-      </aside>
+
+          {user && (
+            <div className="space-y-2 border-t border-[var(--ev-border)] pt-4">
+              {menuStyle !== 'compact' && (
+                <p className="hidden lg:block text-xs text-[var(--ev-muted)] truncate">
+                  {user.email}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  await logout();
+                  router.push('/auth/login');
+                }}
+                className="ev-btn-secondary w-full text-xs !px-2"
+              >
+                {menuStyle === 'compact' ? (
+                  <span>Out</span>
+                ) : (
+                  <>
+                    <span className="lg:hidden">Out</span>
+                    <span className="hidden lg:inline">Sign out</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </aside>
+      )}
 
       {/* Main content */}
       <div className="flex-1 flex flex-col min-w-0 pb-20 sm:pb-0">
-        <header className="sticky top-0 z-20 bg-[var(--ev-card)]/95 backdrop-blur border-b border-[var(--ev-border)] px-4 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl lg:text-2xl font-bold">{title}</h1>
-          {actions && <div className="flex items-center gap-2">{actions}</div>}
+        {menuStyle === 'topbar' && (
+          <div className="hidden sm:flex flex-wrap items-center justify-between gap-3 px-4 lg:px-8 py-3 bg-[var(--ev-card)] border-b border-[var(--ev-border)]">
+            <Link href="/organizer" className="flex items-center gap-2 shrink-0">
+              {primaryOrg?.logoUrl ? (
+                <img
+                  src={primaryOrg.logoUrl}
+                  alt={primaryOrg.name}
+                  className="h-9 max-w-[140px] w-auto object-contain rounded-md bg-white px-1.5 py-0.5"
+                />
+              ) : (
+                <span className="inline-flex items-center justify-center h-8 px-2.5 rounded-md bg-[#0A6CF0]/15 text-[var(--ev-blue)] font-bold text-sm">
+                  {primaryOrg?.name ?? 'Organizer'}
+                </span>
+              )}
+            </Link>
+            <nav className="flex flex-wrap items-center gap-1.5">
+              {nav.map((item) => {
+                const active = pathname === item.href;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`px-3 py-2 rounded-lg text-xs font-semibold ${
+                      active
+                        ? 'bg-[var(--ev-blue)] text-white'
+                        : 'hover:bg-[var(--ev-surface)]'
+                    }`}
+                  >
+                    {item.icon} {item.label}
+                  </Link>
+                );
+              })}
+              <Link href="/" className="px-3 py-2 rounded-lg text-xs font-medium text-[var(--ev-muted)] hover:bg-[var(--ev-surface)]">
+                Storefront ↗
+              </Link>
+              {isAdmin && (
+                <Link href="/admin" className="px-3 py-2 rounded-lg text-xs font-bold text-[var(--ev-blue)] hover:bg-[var(--ev-surface)]">
+                  Admin ★
+                </Link>
+              )}
+            </nav>
+          </div>
+        )}
+        <header className="sticky top-0 z-20 bg-[var(--ev-card)]/95 backdrop-blur border-b border-[var(--ev-border)] px-3 sm:px-4 lg:px-8 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Link href="/organizer" className="sm:hidden shrink-0">
+              {primaryOrg?.logoUrl ? (
+                <img
+                  src={primaryOrg.logoUrl}
+                  alt={primaryOrg.name}
+                  className="h-8 max-w-[90px] w-auto object-contain rounded bg-white px-1 py-0.5"
+                />
+              ) : (
+                <span className="inline-flex items-center justify-center h-8 px-2 rounded bg-[#0A6CF0]/15 text-[var(--ev-blue)] font-bold text-xs">
+                  {primaryOrg?.name ? primaryOrg.name.slice(0, 8) : 'Org'}
+                </span>
+              )}
+            </Link>
+            <h1 className="text-lg sm:text-xl lg:text-2xl font-bold truncate">{title}</h1>
+          </div>
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <LanguageSwitcher />
+            {user && (
+              <DisplayPrefsButton
+                preferences={displayPreferences}
+                uiControls={uiControls}
+                isSuperAdmin={user.platformRole === 'SUPER_ADMIN'}
+                onSaved={setDisplayPreferences}
+              />
+            )}
+            {user && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await logout();
+                  router.push('/auth/login');
+                }}
+                className="sm:hidden ev-btn-secondary !min-h-[36px] !px-2.5 text-xs"
+              >
+                Out
+              </button>
+            )}
+            {actions}
+          </div>
         </header>
         <main className="flex-1 p-4 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
           {children}
         </main>
       </div>
 
-      {/* Mobile bottom navigation (< 600px) */}
+      {/* Mobile bottom navigation (< 640px) */}
       <nav
         aria-label="Mobile navigation"
         className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--ev-card)] border-t border-[var(--ev-border)] grid grid-cols-5"

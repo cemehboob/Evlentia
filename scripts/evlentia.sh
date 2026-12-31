@@ -118,32 +118,20 @@ cmd_start() {
     (cd "$EVLENTIA_DIR/apps/worker" && npx tsc -p tsconfig.json)
   fi
   if [[ ! -d "$EVLENTIA_DIR/apps/web/.next" ]]; then
-    echo "→ Building Web app..."
+    echo "→ Building unified Web app (End-User + Organizer + Admin)..."
     (cd "$EVLENTIA_DIR/apps/web" && npx next build)
-  fi
-  if [[ ! -d "$EVLENTIA_DIR/apps/admin/.next" ]]; then
-    echo "→ Building Admin portal..."
-    (cd "$EVLENTIA_DIR/apps/admin" && npx next build)
-  fi
-  if [[ ! -d "$EVLENTIA_DIR/apps/organizer/.next" ]]; then
-    echo "→ Building Organizer portal..."
-    (cd "$EVLENTIA_DIR/apps/organizer" && npx next build)
   fi
 
   local PUBLIC_PORT="${PORT:-3000}"
   start_service "api" "$EVLENTIA_DIR/apps/api" 4000 node --enable-source-maps dist/main.js
   start_service "worker" "$EVLENTIA_DIR/apps/worker" 0 node --enable-source-maps dist/main.js
-  start_service "admin" "$EVLENTIA_DIR/apps/admin" 3001 npx next start --hostname 127.0.0.1 --port 3001
-  start_service "organizer" "$EVLENTIA_DIR/apps/organizer" 3002 npx next start --hostname 127.0.0.1 --port 3002
   start_service "web" "$EVLENTIA_DIR/apps/web" "$PUBLIC_PORT" npx next start --port "$PUBLIC_PORT"
 
   wait_for_url "API" "http://127.0.0.1:4000/api/v1/health"
-  wait_for_url "Admin Portal" "http://127.0.0.1:3001/admin"
-  wait_for_url "Organizer Portal" "http://127.0.0.1:3002/organizer"
-  wait_for_url "Evlentia Unified Gateway" "http://localhost:${PUBLIC_PORT}"
+  wait_for_url "Evlentia Unified Web App" "http://localhost:${PUBLIC_PORT}"
 
   echo ""
-  echo "All Evlentia services are running on ONE unified URL ($DB_PROVIDER / $DB_MODE):"
+  echo "Evlentia is running as ONE unified web application ($DB_PROVIDER / $DB_MODE):"
   echo "  • End-User Portal:   http://localhost:${PUBLIC_PORT}"
   echo "  • Organizer Portal:  http://localhost:${PUBLIC_PORT}/organizer"
   echo "  • Admin Portal:      http://localhost:${PUBLIC_PORT}/admin"

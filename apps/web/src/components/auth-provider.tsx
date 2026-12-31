@@ -34,6 +34,8 @@ export interface OrgMembership {
     currency: string;
     status: string;
     verificationStatus: string;
+    logoKey?: string | null;
+    logoUrl?: string | null;
   };
 }
 
