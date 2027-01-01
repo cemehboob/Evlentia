@@ -789,13 +789,14 @@ export class PublicEventsService {
               reentryPolicy: 'NONE',
               mode: 'STATIC',
               status: ticketStatus,
-              credentials: {
-                create: {
-                  id: credId,
-                  tokenHash: sha256(tok),
-                  version: 1,
-                },
-              },
+            },
+          });
+          await tx.ticketCredential.create({
+            data: {
+              id: credId,
+              ticketId: createdTicket.id,
+              tokenHash: sha256(tok),
+              version: 1,
             },
           });
           issuedTickets.push({
@@ -826,7 +827,7 @@ export class PublicEventsService {
         paymentMethod,
         paymentStatus,
       };
-    });
+    }, { maxWait: 10_000, timeout: 20_000 });
 
     const {
       attendee: result,
