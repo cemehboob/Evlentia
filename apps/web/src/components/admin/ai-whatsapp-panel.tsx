@@ -6,29 +6,34 @@ import { adminFetch } from '@/lib/admin-api';
 interface AiModelRow {
   id: string;
   provider: string;
-  displayName: string;
   modelId: string;
   baseUrl?: string | null;
   hasApiKey: boolean;
   priority: number;
-  dailyLimit: number;
-  dailyUsed: number;
+  dailyRequestLimit?: number | null;
+  timeoutMs?: number;
+  isFreeTier?: boolean;
+  isLocal?: boolean;
   allowPersonalData: boolean;
   isEnabled: boolean;
 }
 
+interface WaConfigItem {
+  id?: string;
+  provider: 'SANDBOX' | 'OPENWA' | 'CLOUD_API';
+  environment: 'TEST' | 'PRODUCTION';
+  baseUrl?: string | null;
+  sessionId?: string | null;
+  phoneNumberId?: string | null;
+  businessAccountId?: string | null;
+  hasApiKey?: boolean;
+  hasWebhookSecret?: boolean;
+  isActive?: boolean;
+}
+
 interface WaConfigData {
-  config: {
-    id?: string;
-    provider: 'SANDBOX' | 'OPENWA' | 'CLOUD_API';
-    environment: 'TEST' | 'PRODUCTION';
-    baseUrl?: string | null;
-    sessionId?: string | null;
-    phoneNumberId?: string | null;
-    businessAccountId?: string | null;
-    hasApiKey?: boolean;
-    hasWebhookSecret?: boolean;
-  };
+  active: WaConfigItem;
+  configs?: WaConfigItem[];
   testRecipients: { id: string; phoneE164: string; label?: string | null; createdAt: string }[];
 }
 
@@ -36,11 +41,18 @@ interface WaMessageRow {
   id: string;
   phoneE164: string;
   templateKey: string;
-  provider: string;
+  providerConfigId?: string;
   status: string;
-  errorMessage?: string | null;
+  errorCode?: string | null;
   createdAt: string;
 }
+
+const PROVIDER_LABELS: Record<string, string> = {
+  GEMINI_FREE: 'Google Gemini (Free Tier)',
+  GROQ_FREE: 'Groq Vision (Free Tier)',
+  OPENROUTER_FREE: 'OpenRouter Vision (Free Tier)',
+  OLLAMA_LOCAL: 'Ollama Local Vision (100% Free / Self-Hosted)',
+};
 
 export function AdminAiWhatsAppPanel() {
   const [models, setModels] = useState<AiModelRow[]>([]);
@@ -77,20 +89,25 @@ export function AdminAiWhatsAppPanel() {
     setError(null);
     try {
       const [mRes, waRes, msgRes] = await Promise.all([
-        adminFetch<{ items: AiModelRow[] }>('/admin/ai-models'),
+        adminFetch<AiModelRow[] | { items: AiModelRow[] }>('/admin/ai-models'),
         adminFetch<WaConfigData>('/admin/whatsapp/config'),
-        adminFetch<{ items: WaMessageRow[] }>('/admin/whatsapp/messages?limit=30'),
+        adminFetch<WaMessageRow[] | { items: WaMessageRow[] }>('/admin/whatsapp/messages?limit=30'),
       ]);
-      setModels(mRes.items ?? []);
+      const modelList = Array.isArray(mRes) ? mRes : (mRes?.items ?? []);
+      const msgList = Array.isArray(msgRes) ? msgRes : (msgRes?.items ?? []);
+      setModels(modelList);
       setWa(waRes);
-      setMessages(msgRes.items ?? []);
-      const c = waRes.config;
-      setWaProvider(c.provider ?? 'SANDBOX');
-      setWaEnv(c.environment ?? 'TEST');
-      setWaBaseUrl(c.baseUrl ?? '');
-      setWaSessionId(c.sessionId ?? 'evlentia-test');
-      setWaPhoneId(c.phoneNumberId ?? '');
-      setWaBizId(c.businessAccountId ?? '');
+      setMessages(msgList);
+
+      const c = waRes?.active;
+      if (c) {
+        setWaProvider(c.provider ?? 'SANDBOX');
+        setWaEnv(c.environment ?? 'TEST');
+        setWaBaseUrl(c.baseUrl ?? '');
+        setWaSessionId(c.sessionId ?? 'evlentia-test');
+        setWaPhoneId(c.phoneNumberId ?? '');
+        setWaBizId(c.businessAccountId ?? '');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to load AI & WhatsApp configuration');
     } finally {
@@ -117,7 +134,12 @@ export function AdminAiWhatsAppPanel() {
           modelId: d.modelId ?? m.modelId,
           baseUrl: d.baseUrl !== undefined ? d.baseUrl : m.baseUrl,
           priority: d.priority !== undefined ? Number(d.priority) : m.priority,
-          dailyLimit: d.dailyLimit !== undefined ? Number(d.dailyLimit) : m.dailyLimit,
+          dailyRequestLimit:
+            d.dailyRequestLimit !== undefined
+              ? d.dailyRequestLimit === null
+                ? null
+                : Number(d.dailyRequestLimit)
+              : m.dailyRequestLimit,
           allowPersonalData: d.allowPersonalData !== undefined ? d.allowPersonalData : m.allowPersonalData,
           isEnabled: d.isEnabled !== undefined ? d.isEnabled : m.isEnabled,
           ...(d.apiKey !== undefined && d.apiKey.trim() ? { apiKey: d.apiKey.trim() } : {}),
@@ -128,7 +150,7 @@ export function AdminAiWhatsAppPanel() {
         delete next[m.id];
         return next;
       });
-      setNotice(`Saved ${m.displayName} configuration.`);
+      setNotice(`Saved ${PROVIDER_LABELS[m.provider] ?? m.provider} configuration.`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to save AI model');
@@ -140,14 +162,14 @@ export function AdminAiWhatsAppPanel() {
     setError(null);
     setNotice(null);
     try {
-      const res = await adminFetch<{ ok: boolean; latencyMs?: number; error?: string }>(
+      const res = await adminFetch<{ ok: boolean; latencyMs?: number; error?: string; message?: string }>(
         `/admin/ai-models/${m.id}/test`,
         { method: 'POST' },
       );
       if (res.ok) {
-        setNotice(`${m.displayName} responded OK (${res.latencyMs ?? 0}ms).`);
+        setNotice(`${PROVIDER_LABELS[m.provider] ?? m.provider} responded OK (${res.latencyMs ?? 0}ms).`);
       } else {
-        setError(`${m.displayName} test failed: ${res.error ?? 'Unknown error'}`);
+        setError(`${PROVIDER_LABELS[m.provider] ?? m.provider} test failed: ${res.error ?? res.message ?? 'Unknown error'}`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Model test failed');
@@ -223,11 +245,21 @@ export function AdminAiWhatsAppPanel() {
     setError(null);
     setNotice(null);
     try {
+      const normalized = testPhone.trim().startsWith('+')
+        ? testPhone.trim()
+        : testPhone.trim().startsWith('00')
+          ? `+${testPhone.trim().slice(2)}`
+          : `+${testPhone.trim()}`;
       const res = await adminFetch<any>('/admin/whatsapp/test', {
         method: 'POST',
-        json: { phoneE164: testPhone.trim(), text: testText.trim() },
+        json: { phoneE164: normalized, text: testText.trim() },
       });
-      setNotice(`WhatsApp test message status: ${res.status} (${res.provider}).`);
+      const providerName = wa?.active?.provider ?? waProvider;
+      if (res.status === 'FAILED') {
+        setError(`WhatsApp test failed (${providerName}): ${res.errorCode ?? 'Check provider credentials'}`);
+      } else {
+        setNotice(`WhatsApp test message status: ${res.status} (${providerName}).`);
+      }
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to send test WhatsApp message');
@@ -237,7 +269,7 @@ export function AdminAiWhatsAppPanel() {
   };
 
   if (loading) {
-    return <div className="py-8 text-center text-sm text-[var(--muted)]">Loading AI & WhatsApp settings...</div>;
+    return <div className="py-8 text-center text-sm text-[var(--muted)]">Loading AI &amp; WhatsApp settings...</div>;
   }
 
   return (
@@ -267,6 +299,7 @@ export function AdminAiWhatsAppPanel() {
             const d = drafts[m.id] ?? {};
             const isEnabled = d.isEnabled !== undefined ? d.isEnabled : m.isEnabled;
             const allowPii = d.allowPersonalData !== undefined ? d.allowPersonalData : m.allowPersonalData;
+            const displayName = PROVIDER_LABELS[m.provider] ?? m.provider;
             return (
               <div
                 key={m.id}
@@ -274,12 +307,12 @@ export function AdminAiWhatsAppPanel() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="font-bold text-sm">{m.displayName}</span>
+                    <span className="font-bold text-sm">{displayName}</span>
                     <span className="ml-2 rounded bg-[var(--surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--muted)]">
                       {m.provider}
                     </span>
                     <span className="ml-2 text-[11px] text-[var(--muted)]">
-                      Today: {m.dailyUsed} / {m.dailyLimit} calls
+                      Limit: {m.dailyRequestLimit ? `${m.dailyRequestLimit}/day` : 'Unlimited (local)'}
                     </span>
                   </div>
                   <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
@@ -339,8 +372,17 @@ export function AdminAiWhatsAppPanel() {
                       <input
                         type="number"
                         min={1}
-                        value={d.dailyLimit ?? m.dailyLimit}
-                        onChange={(e) => updateDraft(m.id, { dailyLimit: Number(e.target.value) })}
+                        value={
+                          d.dailyRequestLimit !== undefined
+                            ? (d.dailyRequestLimit ?? '')
+                            : (m.dailyRequestLimit ?? '')
+                        }
+                        placeholder="∞"
+                        onChange={(e) =>
+                          updateDraft(m.id, {
+                            dailyRequestLimit: e.target.value ? Number(e.target.value) : null,
+                          })
+                        }
                         className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs"
                       />
                     </div>
@@ -384,7 +426,7 @@ export function AdminAiWhatsAppPanel() {
       {/* SECTION B: WHATSAPP INTEGRATION */}
       <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-5">
         <div>
-          <h2 className="text-base font-bold">WhatsApp Ticket & Payment Notification Setup</h2>
+          <h2 className="text-base font-bold">WhatsApp Ticket &amp; Payment Notification Setup</h2>
           <p className="text-xs text-[var(--muted)] mt-0.5">
             Supports Sandbox (log-only), OpenWA (for <strong>TEST environment only</strong> with allowlisted numbers), and official Meta WhatsApp Cloud API for Production.
           </p>
@@ -448,7 +490,7 @@ export function AdminAiWhatsAppPanel() {
               </div>
               <div>
                 <label className="block text-[11px] text-[var(--muted)] mb-1">
-                  OpenWA API Key {wa?.config.hasApiKey ? '(saved)' : ''}
+                  OpenWA API Key {wa?.active?.hasApiKey ? '(saved)' : ''}
                 </label>
                 <input
                   type="password"
@@ -483,7 +525,7 @@ export function AdminAiWhatsAppPanel() {
               </div>
               <div>
                 <label className="block text-[11px] text-[var(--muted)] mb-1">
-                  Permanent Access Token {wa?.config.hasApiKey ? '(saved)' : ''}
+                  Permanent Access Token {wa?.active?.hasApiKey ? '(saved)' : ''}
                 </label>
                 <input
                   type="password"
@@ -495,7 +537,7 @@ export function AdminAiWhatsAppPanel() {
               </div>
               <div>
                 <label className="block text-[11px] text-[var(--muted)] mb-1">
-                  Webhook Secret {wa?.config.hasWebhookSecret ? '(saved)' : ''}
+                  Webhook Secret {wa?.active?.hasWebhookSecret ? '(saved)' : ''}
                 </label>
                 <input
                   type="password"
@@ -543,7 +585,7 @@ export function AdminAiWhatsAppPanel() {
               + Allow Number
             </button>
           </form>
-          {wa && wa.testRecipients.length > 0 && (
+          {wa && wa.testRecipients && wa.testRecipients.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {wa.testRecipients.map((r) => (
                 <span
@@ -575,7 +617,7 @@ export function AdminAiWhatsAppPanel() {
               required
               value={testPhone}
               onChange={(e) => setTestPhone(e.target.value)}
-              placeholder="+97333001122"
+              placeholder="+973337784334 (E.164)"
               className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs"
             />
             <input
@@ -608,7 +650,7 @@ export function AdminAiWhatsAppPanel() {
                     <th className="px-2.5 py-1.5">Time</th>
                     <th className="px-2.5 py-1.5">Phone</th>
                     <th className="px-2.5 py-1.5">Template</th>
-                    <th className="px-2.5 py-1.5">Provider</th>
+                    <th className="px-2.5 py-1.5">Config</th>
                     <th className="px-2.5 py-1.5">Status</th>
                   </tr>
                 </thead>
@@ -620,7 +662,9 @@ export function AdminAiWhatsAppPanel() {
                       </td>
                       <td className="px-2.5 py-1.5 font-mono">{msg.phoneE164}</td>
                       <td className="px-2.5 py-1.5">{msg.templateKey}</td>
-                      <td className="px-2.5 py-1.5">{msg.provider}</td>
+                      <td className="px-2.5 py-1.5 font-mono text-[10px]">
+                        {msg.providerConfigId ?? '—'}
+                      </td>
                       <td className="px-2.5 py-1.5">
                         <span
                           className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
@@ -633,8 +677,8 @@ export function AdminAiWhatsAppPanel() {
                         >
                           {msg.status}
                         </span>
-                        {msg.errorMessage && (
-                          <span className="ml-1.5 text-red-400">{msg.errorMessage}</span>
+                        {msg.errorCode && (
+                          <span className="ml-1.5 text-red-400">{msg.errorCode}</span>
                         )}
                       </td>
                     </tr>

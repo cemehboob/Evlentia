@@ -172,12 +172,10 @@ export function EventPageClient({ slug }: { slug: string }) {
     {
       id: string;
       type: string;
-      label: string;
+      displayName: string;
       bankName?: string | null;
-      accountTitle?: string | null;
-      accountNumber?: string | null;
-      iban?: string | null;
-      walletId?: string | null;
+      accountName?: string | null;
+      accountIdentifier?: string | null;
       currency: string;
       instructions?: string | null;
     }[]
@@ -191,11 +189,10 @@ export function EventPageClient({ slug }: { slug: string }) {
   const [slipSubmitting, setSlipSubmitting] = useState(false);
   const [slipError, setSlipError] = useState<string | null>(null);
   const [slipResult, setSlipResult] = useState<{
-    proofId: string;
+    id?: string;
     status: string;
     matchResult: string;
-    checks?: { field: string; status: string; message?: string | null }[];
-    aiFailureReason?: string | null;
+    checks?: { field: string; result: string }[];
   } | null>(null);
 
   // Viewer local timezone (show when different from event timezone)
@@ -225,9 +222,11 @@ export function EventPageClient({ slug }: { slug: string }) {
         if (tok) headers['X-Event-Unlock'] = tok;
         const data = await apiFetch<PublicEventDetail>(`/public/events/${slug}`, { headers });
         setEvent(data);
-        apiFetch<{ items: typeof receivingAccounts }>(`/public/events/${slug}/payment-methods`)
+        apiFetch<typeof receivingAccounts | { items: typeof receivingAccounts }>(
+          `/public/events/${slug}/payment-methods`,
+        )
           .then((res) => {
-            const list = res.items ?? [];
+            const list = Array.isArray(res) ? res : (res?.items ?? []);
             setReceivingAccounts(list);
             if (list.length > 0) setSlipMethodId((prev) => prev || list[0].id);
           })
@@ -756,13 +755,11 @@ export function EventPageClient({ slug }: { slug: string }) {
                               {receivingAccounts.map((acc) => (
                                 <div key={acc.id} className="rounded-lg border border-[var(--ev-border)] p-2.5 space-y-0.5">
                                   <div className="font-semibold">
-                                    {acc.label} ({acc.type} · {acc.currency})
+                                    {acc.displayName} ({acc.type} · {acc.currency})
                                   </div>
                                   {acc.bankName && <div className="text-[var(--ev-muted)]">Bank: {acc.bankName}</div>}
-                                  {acc.accountTitle && <div className="text-[var(--ev-muted)]">Title: {acc.accountTitle}</div>}
-                                  {acc.accountNumber && <div className="font-mono">Acct: {acc.accountNumber}</div>}
-                                  {acc.iban && <div className="font-mono">IBAN: {acc.iban}</div>}
-                                  {acc.walletId && <div className="font-mono">Wallet ID: {acc.walletId}</div>}
+                                  {acc.accountName && <div className="text-[var(--ev-muted)]">Holder: {acc.accountName}</div>}
+                                  {acc.accountIdentifier && <div className="font-mono">IBAN / ID: {acc.accountIdentifier}</div>}
                                   {acc.instructions && <div className="italic text-[var(--ev-muted)]">{acc.instructions}</div>}
                                 </div>
                               ))}
@@ -787,17 +784,17 @@ export function EventPageClient({ slug }: { slug: string }) {
                                 <div className="space-y-1 pt-1">
                                   {slipResult.checks.map((c, idx) => (
                                     <div key={idx} className="flex items-center justify-between text-[11px]">
-                                      <span className="font-semibold">{c.field}</span>
+                                      <span className="font-semibold uppercase">{c.field}</span>
                                       <span
                                         className={
-                                          c.status === 'PASS'
+                                          c.result === 'PASS'
                                             ? 'text-emerald-400 font-bold'
-                                            : c.status === 'FAIL'
+                                            : c.result === 'FAIL'
                                               ? 'text-red-400 font-bold'
                                               : 'text-amber-400 font-bold'
                                         }
                                       >
-                                        {c.status}
+                                        {c.result}
                                       </span>
                                     </div>
                                   ))}
@@ -871,7 +868,7 @@ export function EventPageClient({ slug }: { slug: string }) {
                                   >
                                     {receivingAccounts.map((acc) => (
                                       <option key={acc.id} value={acc.id}>
-                                        {acc.label} ({acc.type})
+                                        {acc.displayName} ({acc.type})
                                       </option>
                                     ))}
                                   </select>
@@ -1259,9 +1256,9 @@ export function EventPageClient({ slug }: { slug: string }) {
                                   <span className="mt-2 block rounded-lg border border-[var(--ev-border)] bg-[var(--ev-surface)] p-2 text-[11px] space-y-1">
                                     {receivingAccounts.map((acc) => (
                                       <span key={acc.id} className="block">
-                                        <strong>{acc.label}</strong>
+                                        <strong>{acc.displayName}</strong>
                                         {acc.bankName ? ` · ${acc.bankName}` : ''}
-                                        {acc.iban ? ` · IBAN: ${acc.iban}` : acc.accountNumber ? ` · Acct: ${acc.accountNumber}` : acc.walletId ? ` · ID: ${acc.walletId}` : ''}
+                                        {acc.accountIdentifier ? ` · ${acc.accountIdentifier}` : ''}
                                       </span>
                                     ))}
                                   </span>

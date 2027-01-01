@@ -6,13 +6,11 @@ import { apiFetch } from '@/lib/api';
 
 interface PaymentMethodRow {
   id: string;
-  type: string;
-  label: string;
+  type: 'BANK' | 'WALLET' | 'BENEFITPAY' | 'OTHER';
+  displayName: string;
+  accountName: string;
+  accountIdentifier: string;
   bankName?: string | null;
-  accountTitle?: string | null;
-  accountNumber?: string | null;
-  iban?: string | null;
-  walletId?: string | null;
   currency: string;
   instructions?: string | null;
   isActive: boolean;
@@ -24,8 +22,7 @@ interface ProofCheckRow {
   expectedValue?: string | null;
   enteredValue?: string | null;
   extractedValue?: string | null;
-  status: string;
-  message?: string | null;
+  result: string;
 }
 
 interface ProofRow {
@@ -36,32 +33,21 @@ interface ProofRow {
   enteredReference: string;
   enteredDate: string;
   enteredAmountMinor: number;
-  enteredCurrency: string;
+  expectedAmountMinor: number;
+  currency: string;
   fileUrl?: string | null;
   fileMime: string;
   fileSizeBytes: number;
-  aiProvider?: string | null;
-  aiModel?: string | null;
-  aiConfidence?: number | null;
-  aiFailureReason?: string | null;
   reviewedAt?: string | null;
   rejectionReason?: string | null;
   reviewerNote?: string | null;
   createdAt: string;
-  paymentMethod?: { label: string; type: string; bankName?: string | null } | null;
+  paymentMethod?: { displayName: string; type: string; bankName?: string | null } | null;
   checks: ProofCheckRow[];
-  order?: {
-    id: string;
-    status: string;
-    totalMinor: number;
-    currency: string;
-    event?: { id: string; title: string; slug: string };
-    items?: {
-      quantity: number;
-      category?: { name: string };
-      tickets?: { attendee?: { name: string; email?: string | null; mobile?: string | null; reference: string } }[];
-    }[];
-  };
+  extractionLogs?: { modelConfig?: { provider: string; modelId: string }; status: string; errorCode?: string | null }[];
+  event?: { id: string; title: string; slug: string } | null;
+  buyer?: { name: string; email?: string | null; mobile?: string | null; reference: string } | null;
+  itemsSummary?: string | null;
 }
 
 const MATCH_BADGE: Record<string, string> = {
@@ -96,13 +82,11 @@ export function OrganizerPaymentProofsPanel({
   const [error, setError] = useState<string | null>(null);
 
   // Add receiving account form
-  const [type, setType] = useState<'BANK_TRANSFER' | 'IBAN' | 'WALLET' | 'BENEFITPAY' | 'OTHER'>('BANK_TRANSFER');
-  const [label, setLabel] = useState('');
+  const [type, setType] = useState<'BANK' | 'WALLET' | 'BENEFITPAY' | 'OTHER'>('BANK');
+  const [displayName, setDisplayName] = useState('');
   const [bankName, setBankName] = useState('');
-  const [accountTitle, setAccountTitle] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [iban, setIban] = useState('');
-  const [walletId, setWalletId] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [accountIdentifier, setAccountIdentifier] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency || 'USD');
   const [instructions, setInstructions] = useState('');
   const [savingMethod, setSavingMethod] = useState(false);
@@ -118,13 +102,13 @@ export function OrganizerPaymentProofsPanel({
     setError(null);
     try {
       const [mRes, pRes] = await Promise.all([
-        apiFetch<{ items: PaymentMethodRow[] }>(`/orgs/${orgId}/payment-methods`),
-        apiFetch<{ items: ProofRow[] }>(
+        apiFetch<PaymentMethodRow[] | { items: PaymentMethodRow[] }>(`/orgs/${orgId}/payment-methods`),
+        apiFetch<ProofRow[] | { items: ProofRow[] }>(
           `/orgs/${orgId}/payment-proofs${statusFilter !== 'ALL' ? `?status=${statusFilter}` : ''}`,
         ),
       ]);
-      setMethods(mRes.items ?? []);
-      setProofs(pRes.items ?? []);
+      setMethods(Array.isArray(mRes) ? mRes : (mRes?.items ?? []));
+      setProofs(Array.isArray(pRes) ? pRes : (pRes?.items ?? []));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to load payment accounts & slips');
     } finally {
@@ -138,7 +122,10 @@ export function OrganizerPaymentProofsPanel({
 
   const addMethod = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!label.trim()) return;
+    if (!displayName.trim() || !accountName.trim() || !accountIdentifier.trim()) {
+      setError('Display name, account holder name, and IBAN / account / wallet ID are required.');
+      return;
+    }
     setSavingMethod(true);
     setError(null);
     setNotice(null);
@@ -147,22 +134,18 @@ export function OrganizerPaymentProofsPanel({
         method: 'POST',
         json: {
           type,
-          label: label.trim(),
+          displayName: displayName.trim(),
           bankName: bankName.trim() || undefined,
-          accountTitle: accountTitle.trim() || undefined,
-          accountNumber: accountNumber.trim() || undefined,
-          iban: iban.trim() || undefined,
-          walletId: walletId.trim() || undefined,
+          accountName: accountName.trim(),
+          accountIdentifier: accountIdentifier.trim(),
           currency: currency.trim().toUpperCase() || 'USD',
           instructions: instructions.trim() || undefined,
         },
       });
-      setLabel('');
+      setDisplayName('');
       setBankName('');
-      setAccountTitle('');
-      setAccountNumber('');
-      setIban('');
-      setWalletId('');
+      setAccountName('');
+      setAccountIdentifier('');
       setInstructions('');
       setNotice('Receiving payment account added.');
       await load();
@@ -221,7 +204,10 @@ export function OrganizerPaymentProofsPanel({
   };
 
   const rejectProof = async (proof: ProofRow) => {
-    const reason = window.prompt('Enter rejection reason (visible to buyer):', 'Amount or reference not found in bank statement');
+    const reason = window.prompt(
+      'Enter rejection reason (visible to buyer):',
+      'Amount or reference not found in bank statement',
+    );
     if (!reason || reason.trim().length < 3) return;
     setBusyProofId(proof.id);
     setError(null);
@@ -241,7 +227,10 @@ export function OrganizerPaymentProofsPanel({
   };
 
   const requestInfo = async (proof: ProofRow) => {
-    const note = window.prompt('What additional info do you need from the buyer?', 'Please upload a clearer photo showing the full transaction reference and amount.');
+    const note = window.prompt(
+      'What additional info do you need from the buyer?',
+      'Please upload a clearer photo showing the full transaction reference and amount.',
+    );
     if (!note || note.trim().length < 3) return;
     setBusyProofId(proof.id);
     setError(null);
@@ -260,7 +249,9 @@ export function OrganizerPaymentProofsPanel({
     }
   };
 
-  const pendingCount = proofs.filter((p) => ['PENDING_REVIEW', 'UPLOADED', 'AI_RUNNING'].includes(p.status)).length;
+  const pendingCount = proofs.filter((p) =>
+    ['PENDING_REVIEW', 'UPLOADED', 'AI_RUNNING'].includes(p.status),
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -290,17 +281,16 @@ export function OrganizerPaymentProofsPanel({
             onChange={(e) => setType(e.target.value as any)}
             className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
           >
-            <option value="BANK_TRANSFER">Bank Transfer</option>
-            <option value="IBAN">IBAN Account</option>
+            <option value="BANK">Bank / IBAN Transfer</option>
             <option value="BENEFITPAY">BenefitPay</option>
             <option value="WALLET">Mobile Wallet</option>
             <option value="OTHER">Other</option>
           </select>
           <input
             required
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="Display label (e.g. NBB Business Account)"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            placeholder="Display label * (e.g. NBB Business Account)"
             className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
           />
           <input
@@ -310,27 +300,17 @@ export function OrganizerPaymentProofsPanel({
             className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
           />
           <input
-            value={accountTitle}
-            onChange={(e) => setAccountTitle(e.target.value)}
-            placeholder="Account title / holder name"
+            required
+            value={accountName}
+            onChange={(e) => setAccountName(e.target.value)}
+            placeholder="Account holder / title *"
             className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
           />
           <input
-            value={accountNumber}
-            onChange={(e) => setAccountNumber(e.target.value)}
-            placeholder="Account number"
-            className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-          />
-          <input
-            value={iban}
-            onChange={(e) => setIban(e.target.value)}
-            placeholder="IBAN (optional)"
-            className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-          />
-          <input
-            value={walletId}
-            onChange={(e) => setWalletId(e.target.value)}
-            placeholder="Wallet / BenefitPay phone or ID (optional)"
+            required
+            value={accountIdentifier}
+            onChange={(e) => setAccountIdentifier(e.target.value)}
+            placeholder="IBAN, Account #, or BenefitPay ID *"
             className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
           />
           <input
@@ -343,7 +323,7 @@ export function OrganizerPaymentProofsPanel({
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
             placeholder="Buyer transfer instructions (optional)"
-            className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+            className="sm:col-span-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
           />
           <div className="sm:col-span-3">
             <button
@@ -365,7 +345,7 @@ export function OrganizerPaymentProofsPanel({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="font-semibold">
-                    {m.label}{' '}
+                    {m.displayName}{' '}
                     <span className="ml-1 rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
                       {m.type} · {m.currency}
                     </span>
@@ -390,10 +370,8 @@ export function OrganizerPaymentProofsPanel({
                   </div>
                 </div>
                 {m.bankName && <div className="text-[var(--muted)]">Bank: {m.bankName}</div>}
-                {m.accountTitle && <div className="text-[var(--muted)]">Title: {m.accountTitle}</div>}
-                {m.accountNumber && <div className="font-mono text-[11px]">Acct: {m.accountNumber}</div>}
-                {m.iban && <div className="font-mono text-[11px]">IBAN: {m.iban}</div>}
-                {m.walletId && <div className="font-mono text-[11px]">Wallet ID: {m.walletId}</div>}
+                <div className="text-[var(--muted)]">Holder: {m.accountName}</div>
+                <div className="font-mono text-[11px]">ID / IBAN: {m.accountIdentifier}</div>
                 {m.instructions && <div className="text-[var(--muted)] italic">{m.instructions}</div>}
               </div>
             ))}
@@ -406,7 +384,7 @@ export function OrganizerPaymentProofsPanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold">
-              Payment Slip Review & Approval Queue
+              Payment Slip Review &amp; Approval Queue
               {pendingCount > 0 && (
                 <span className="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-xs text-amber-300">
                   {pendingCount} pending
@@ -448,9 +426,11 @@ export function OrganizerPaymentProofsPanel({
         ) : (
           <div className="space-y-4">
             {proofs.map((proof) => {
-              const firstAttendee = proof.order?.items?.[0]?.tickets?.[0]?.attendee;
-              const isActionable = ['PENDING_REVIEW', 'UPLOADED', 'AI_RUNNING', 'NEEDS_INFO'].includes(proof.status);
+              const isActionable = ['PENDING_REVIEW', 'UPLOADED', 'AI_RUNNING', 'NEEDS_INFO'].includes(
+                proof.status,
+              );
               const isPdf = proof.fileMime === 'application/pdf';
+              const lastAi = proof.extractionLogs?.[0];
               return (
                 <div
                   key={proof.id}
@@ -460,37 +440,44 @@ export function OrganizerPaymentProofsPanel({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-sm">
-                          {proof.order?.event?.title ?? 'Event Order'}
+                          {proof.event?.title ?? 'Event Order'}
                         </span>
-                        <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[proof.status] ?? 'bg-slate-500/20 text-slate-300'}`}>
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE[proof.status] ?? 'bg-slate-500/20 text-slate-300'}`}
+                        >
                           {proof.status}
                         </span>
-                        <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${MATCH_BADGE[proof.matchResult] ?? MATCH_BADGE.PENDING}`}>
+                        <span
+                          className={`rounded border px-2 py-0.5 text-[10px] font-bold ${MATCH_BADGE[proof.matchResult] ?? MATCH_BADGE.PENDING}`}
+                        >
                           AI: {proof.matchResult}
-                          {proof.aiConfidence != null ? ` (${Math.round(proof.aiConfidence * 100)}%)` : ''}
                         </span>
                       </div>
                       <div className="text-xs text-[var(--muted)] mt-1">
-                        Buyer: <strong className="text-[var(--fg)]">{firstAttendee?.name ?? 'Guest'}</strong>
-                        {firstAttendee?.email ? ` · ${firstAttendee.email}` : ''}
-                        {firstAttendee?.reference ? ` · Ref: ${firstAttendee.reference}` : ''}
+                        Buyer: <strong className="text-[var(--fg)]">{proof.buyer?.name ?? 'Guest'}</strong>
+                        {proof.buyer?.email ? ` · ${proof.buyer.email}` : ''}
+                        {proof.buyer?.reference ? ` · Ref: ${proof.buyer.reference}` : ''}
+                        {proof.itemsSummary ? ` · ${proof.itemsSummary}` : ''}
                       </div>
                       <div className="text-xs text-[var(--muted)]">
                         Slip Ref: <span className="font-mono text-[var(--fg)]">{proof.enteredReference}</span>
-                        {' · '}Date: <span className="text-[var(--fg)]">{proof.enteredDate}</span>
-                        {' · '}Entered: <span className="font-semibold text-[var(--fg)]">{formatMoney(proof.enteredAmountMinor, proof.enteredCurrency)}</span>
-                        {proof.order && (
-                          <> · Expected: <span className="font-semibold text-emerald-400">{formatMoney(proof.order.totalMinor, proof.order.currency)}</span></>
-                        )}
+                        {' · '}Date:{' '}
+                        <span className="text-[var(--fg)]">
+                          {String(proof.enteredDate).slice(0, 10)}
+                        </span>
+                        {' · '}Entered:{' '}
+                        <span className="font-semibold text-[var(--fg)]">
+                          {formatMoney(proof.enteredAmountMinor, proof.currency)}
+                        </span>
+                        {' · '}Expected:{' '}
+                        <span className="font-semibold text-emerald-400">
+                          {formatMoney(proof.expectedAmountMinor, proof.currency)}
+                        </span>
                       </div>
-                      {proof.aiProvider && (
+                      {lastAi?.modelConfig && (
                         <div className="text-[11px] text-[var(--muted)]">
-                          Scanned by {proof.aiProvider} ({proof.aiModel})
-                        </div>
-                      )}
-                      {proof.aiFailureReason && (
-                        <div className="text-[11px] text-amber-400 mt-0.5">
-                          AI note: {proof.aiFailureReason}
+                          AI scan: {lastAi.modelConfig.provider} ({lastAi.modelConfig.modelId}) — {lastAi.status}
+                          {lastAi.errorCode ? ` (${lastAi.errorCode})` : ''}
                         </div>
                       )}
                     </div>
@@ -527,7 +514,7 @@ export function OrganizerPaymentProofsPanel({
                         <tbody className="divide-y divide-[var(--border)]">
                           {proof.checks.map((c) => (
                             <tr key={c.id}>
-                              <td className="px-2.5 py-1.5 font-semibold">{c.field}</td>
+                              <td className="px-2.5 py-1.5 font-semibold uppercase">{c.field}</td>
                               <td className="px-2.5 py-1.5 font-mono">
                                 {c.expectedValue ?? c.enteredValue ?? '—'}
                               </td>
@@ -535,16 +522,15 @@ export function OrganizerPaymentProofsPanel({
                               <td className="px-2.5 py-1.5">
                                 <span
                                   className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                    c.status === 'PASS'
+                                    c.result === 'PASS'
                                       ? 'bg-emerald-500/20 text-emerald-300'
-                                      : c.status === 'FAIL'
+                                      : c.result === 'FAIL'
                                         ? 'bg-red-500/20 text-red-300'
                                         : 'bg-amber-500/20 text-amber-300'
                                   }`}
                                 >
-                                  {c.status}
+                                  {c.result}
                                 </span>
-                                {c.message && <span className="ml-1.5 text-[var(--muted)]">{c.message}</span>}
                               </td>
                             </tr>
                           ))}
