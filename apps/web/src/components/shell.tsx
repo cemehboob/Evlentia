@@ -273,8 +273,8 @@ export function OrganizerShell({
                   alt={primaryOrg.name}
                   className={
                     menuStyle === 'compact'
-                      ? 'max-h-9 max-w-full w-auto object-contain rounded-md bg-white px-1 py-0.5'
-                      : 'h-10 max-w-full w-auto object-contain rounded-md bg-white px-2 py-1'
+                      ? 'max-h-9 max-w-full w-auto object-contain rounded-lg bg-white border-2 border-white ring-1 ring-white/40 px-1.5 py-0.5 shadow-sm'
+                      : 'h-11 max-w-full w-auto object-contain rounded-lg bg-white border-2 border-white ring-1 ring-white/40 px-2 py-1 shadow-sm'
                   }
                 />
               ) : (

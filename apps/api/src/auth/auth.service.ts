@@ -697,7 +697,9 @@ export class AuthService {
         organization: {
           ...m.organization,
           logoUrl: m.organization.logoKey
-            ? `${env.apiUrl}/api/v1/media/${m.organization.logoKey}`
+            ? m.organization.logoKey.startsWith('data:')
+              ? m.organization.logoKey
+              : `${env.apiUrl}/api/v1/media/${m.organization.logoKey}`
             : null,
         },
       })),

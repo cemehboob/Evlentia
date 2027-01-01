@@ -50,7 +50,7 @@ export class CommerceService {
     }
     const pngBuffer = await sharp(file.buffer)
       .rotate()
-      .resize({ width: 600, height: 300, fit: 'inside', withoutEnlargement: true })
+      .resize({ width: 400, height: 160, fit: 'inside', withoutEnlargement: true })
       .png({ compressionLevel: 9 })
       .toBuffer();
 
@@ -66,24 +66,29 @@ export class CommerceService {
       .replace(/^-+|-+$/g, '')
       .slice(0, 40) || 'organizer';
     const fileName = `${safeSlug}-${orgId.slice(0, 8)}-${Date.now()}.png`;
-    const key = `Logos/${fileName}`;
+    const isServerless = process.env.VERCEL === '1';
+    const key = isServerless
+      ? `data:image/png;base64,${pngBuffer.toString('base64')}`
+      : `Logos/${fileName}`;
 
-    await this.adapters.storage.put(key, pngBuffer, 'image/png');
+    if (!isServerless) {
+      await this.adapters.storage.put(key, pngBuffer, 'image/png');
 
-    // Also save directly in the project-root Logos/ folder when filesystem is writable (non-serverless)
-    const logosDir = path.resolve(__dirname, '../../../../Logos');
-    try {
-      await fs.mkdir(logosDir, { recursive: true });
-      await fs.writeFile(path.join(logosDir, fileName), pngBuffer);
-      if (org.logoKey && org.logoKey.startsWith('Logos/') && org.logoKey !== key) {
-        const prevName = path.basename(org.logoKey);
-        await fs.unlink(path.join(logosDir, prevName)).catch(() => {});
+      // Also save directly in the project-root Logos/ folder when filesystem is writable
+      const logosDir = path.resolve(__dirname, '../../../../Logos');
+      try {
+        await fs.mkdir(logosDir, { recursive: true });
+        await fs.writeFile(path.join(logosDir, fileName), pngBuffer);
+        if (org.logoKey && org.logoKey.startsWith('Logos/') && org.logoKey !== key) {
+          const prevName = path.basename(org.logoKey);
+          await fs.unlink(path.join(logosDir, prevName)).catch(() => {});
+        }
+      } catch {
+        // Ignore if read-only
       }
-    } catch {
-      // Read-only filesystem in serverless environments (e.g. Vercel); storage adapter already persisted it.
-    }
-    if (org.logoKey && org.logoKey.startsWith('Logos/') && org.logoKey !== key) {
-      await this.adapters.storage.delete?.(org.logoKey).catch(() => {});
+      if (org.logoKey && org.logoKey.startsWith('Logos/') && org.logoKey !== key) {
+        await this.adapters.storage.delete?.(org.logoKey).catch(() => {});
+      }
     }
 
     await this.prisma.client.organization.update({
@@ -96,12 +101,12 @@ export class CommerceService {
       action: 'org.logo.upload',
       entity: 'Organization',
       entityId: orgId,
-      data: { logoKey: key },
+      data: { logoKey: isServerless ? `inline:${fileName}` : key },
       req,
     });
     return {
       logoKey: key,
-      logoUrl: `${env.apiUrl}/api/v1/media/${key}`,
+      logoUrl: key.startsWith('data:') ? key : `${env.apiUrl}/api/v1/media/${key}`,
     };
   }
 
@@ -452,8 +457,14 @@ export class CommerceService {
 
     let orgLogo: Buffer | null = null;
     if (attendee.event.organization.logoKey) {
-      const obj = await this.adapters.storage.get(attendee.event.organization.logoKey);
-      if (obj) orgLogo = obj.body;
+      const lk = attendee.event.organization.logoKey;
+      if (lk.startsWith('data:')) {
+        const b64 = lk.slice(lk.indexOf(',') + 1);
+        orgLogo = Buffer.from(b64, 'base64');
+      } else {
+        const obj = await this.adapters.storage.get(lk);
+        if (obj) orgLogo = obj.body;
+      }
     }
 
     const loadPdfkit = (globalThis as { __evlentiaExternals?: { loadPdfkit?: () => Promise<any> } })

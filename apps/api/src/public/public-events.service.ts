@@ -1076,7 +1076,9 @@ export class PublicEventsService {
           name: attendee.event.organization.name,
           verificationStatus: attendee.event.organization.verificationStatus,
           logoUrl: attendee.event.organization.logoKey
-            ? `${env.apiUrl}/api/v1/media/${attendee.event.organization.logoKey}`
+            ? attendee.event.organization.logoKey.startsWith('data:')
+              ? attendee.event.organization.logoKey
+              : `${env.apiUrl}/api/v1/media/${attendee.event.organization.logoKey}`
             : null,
         },
       },

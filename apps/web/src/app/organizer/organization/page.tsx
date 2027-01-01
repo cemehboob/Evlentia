@@ -79,7 +79,9 @@ function OrgSettingsContent() {
       setApiKeys(keys.items);
       setWebhooks(wh.items);
       if (o.logoKey) {
-        setLogoPreviewUrl(`${API_BASE}/media/${o.logoKey}?v=${Date.now()}`);
+        setLogoPreviewUrl(
+          o.logoKey.startsWith('data:') ? o.logoKey : `${API_BASE}/media/${o.logoKey}?v=${Date.now()}`,
+        );
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to load organization');
@@ -297,7 +299,7 @@ function OrgSettingsContent() {
                 <img
                   src={logoPreviewUrl}
                   alt={org.name}
-                  className="h-9 max-w-[130px] object-contain bg-white rounded px-1.5 py-0.5 border"
+                  className="h-10 max-w-[140px] object-contain bg-white rounded-lg px-2 py-1 border-2 border-white ring-1 ring-white/40 shadow-sm"
                 />
               ) : (
                 <span className="text-xs font-semibold text-[var(--ev-muted)]">
@@ -305,29 +307,39 @@ function OrgSettingsContent() {
                 </span>
               )}
             </div>
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="text-xs"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                setError(null);
-                const fd = new FormData();
-                fd.append('file', f);
-                try {
-                  const res = await apiFetch<{ logoUrl: string }>(`/orgs/${orgId}/logo`, {
-                    method: 'POST',
-                    body: fd,
-                  });
-                  setLogoPreviewUrl(res.logoUrl);
-                  await refresh();
-                  setNotice('Organization logo uploaded for Organizer Portal header and dual-corner receipts & passes.');
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : 'Logo upload failed');
-                }
-              }}
-            />
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="ev-btn-primary cursor-pointer inline-flex items-center gap-2 text-xs">
+                <span>Choose Logo File</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setError(null);
+                    const fd = new FormData();
+                    fd.append('file', f);
+                    try {
+                      const res = await apiFetch<{ logoUrl: string }>(`/orgs/${orgId}/logo`, {
+                        method: 'POST',
+                        body: fd,
+                      });
+                      setLogoPreviewUrl(
+                        res.logoUrl.startsWith('data:')
+                          ? res.logoUrl
+                          : `${res.logoUrl}?v=${Date.now()}`,
+                      );
+                      await refresh();
+                      setNotice('Organization logo uploaded for Organizer Portal header and dual-corner receipts & passes.');
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Logo upload failed');
+                    }
+                  }}
+                />
+              </label>
+              <span className="text-xs text-[var(--ev-muted)]">PNG, JPG, or WebP (max 2 MB)</span>
+            </div>
           </div>
 
           {/* Ticket License Wallet — Buy Preset Packages OR Custom Number of Tickets */}

@@ -1231,27 +1231,30 @@ export default function AdminPortalPage() {
                   <option value="DARK">Dark background logo</option>
                   <option value="SQUARE">Square icon</option>
                 </select>
-                <input
-                  type="file"
-                  accept="image/png,image/svg+xml"
-                  className="text-xs"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    const fd = new FormData();
-                    fd.append('file', f);
-                    try {
-                      await adminFetch(`/admin/branding/assets?variant=${logoVariant}`, {
-                        method: 'POST',
-                        body: fd,
-                      });
-                      setNotice(`Uploaded and activated ${logoVariant} logo.`);
-                      loadSection('branding');
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : 'Upload failed');
-                    }
-                  }}
-                />
+                <label className="ev-btn-primary cursor-pointer inline-flex items-center gap-2 text-xs">
+                  <span>Choose Logo File</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/svg+xml"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const fd = new FormData();
+                      fd.append('file', f);
+                      try {
+                        await adminFetch(`/admin/branding/assets?variant=${logoVariant}`, {
+                          method: 'POST',
+                          body: fd,
+                        });
+                        setNotice(`Uploaded and activated ${logoVariant} logo.`);
+                        loadSection('branding');
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Upload failed');
+                      }
+                    }}
+                  />
+                </label>
               </div>
 
               <div className="divide-y divide-[var(--ev-border)]">
