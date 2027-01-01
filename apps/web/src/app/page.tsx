@@ -34,6 +34,8 @@ interface Announcement {
 export default function HomePage() {
   const [events, setEvents] = useState<PublicEventCard[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [heroVideoEnabled, setHeroVideoEnabled] = useState(true);
+  const [heroVideoUrl, setHeroVideoUrl] = useState('/hero-bg.mp4');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,12 +43,19 @@ export default function HomePage() {
     setLoading(true);
     setError(null);
     try {
-      const [ev, ann] = await Promise.all([
+      const [ev, ann, siteCfg] = await Promise.all([
         apiFetch<{ items: PublicEventCard[] }>('/public/events?page=1&pageSize=6'),
         apiFetch<Announcement[]>('/public/announcements').catch(() => []),
+        apiFetch<{ heroVideoEnabled?: boolean; heroVideoUrl?: string }>('/public/site-config').catch(
+          () => ({ heroVideoEnabled: true, heroVideoUrl: '/hero-bg.mp4' }),
+        ),
       ]);
       setEvents(ev.items);
       setAnnouncements(ann);
+      setHeroVideoEnabled(siteCfg.heroVideoEnabled !== false);
+      if (siteCfg.heroVideoUrl && siteCfg.heroVideoUrl.trim()) {
+        setHeroVideoUrl(siteCfg.heroVideoUrl.trim());
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to load events');
     } finally {
@@ -71,17 +80,20 @@ export default function HomePage() {
 
       {/* Hero with cinematic midnight-navy background video */}
       <section className="relative overflow-hidden bg-[#04091A] text-white">
-        <video
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="auto"
-          aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover motion-reduce:hidden pointer-events-none"
-        >
-          <source src="/hero-bg.mp4" type="video/mp4" />
-        </video>
+        {heroVideoEnabled && heroVideoUrl && (
+          <video
+            key={heroVideoUrl}
+            autoPlay
+            loop
+            muted
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover motion-reduce:hidden pointer-events-none"
+          >
+            <source src={heroVideoUrl} />
+          </video>
+        )}
         <div
           aria-hidden="true"
           className="absolute inset-0 bg-gradient-to-br from-[#04091A]/75 via-[#0B2472]/50 to-[#04091A]/70 pointer-events-none"

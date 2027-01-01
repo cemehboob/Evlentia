@@ -144,6 +144,21 @@ export class PublicEventsService {
     });
   }
 
+  async getSiteConfig() {
+    const row = await this.prisma.client.platformSetting.findUnique({
+      where: { key: 'platform' },
+    });
+    const raw = (row?.value ?? {}) as { heroVideoEnabled?: boolean; heroVideoUrl?: string };
+    const url =
+      typeof raw.heroVideoUrl === 'string' && raw.heroVideoUrl.trim()
+        ? raw.heroVideoUrl.trim()
+        : '/hero-bg.mp4';
+    return {
+      heroVideoEnabled: raw.heroVideoEnabled !== false,
+      heroVideoUrl: url,
+    };
+  }
+
   private hasUnlock(slug: string, unlockToken?: string | null): boolean {
     if (!unlockToken) return false;
     const payload = verifyToken<{ slug: string; purpose: string }>(unlockToken);

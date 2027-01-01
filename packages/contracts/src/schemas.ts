@@ -513,6 +513,8 @@ export const platformSettingsSchema = z.object({
   restoreLicenseOnRefund: z.boolean().default(true),
   defaultTrialTickets: z.number().int().min(0).max(100_000).default(25),
   minCustomTicketPurchase: z.number().int().min(1).max(100_000).default(25),
+  heroVideoEnabled: z.boolean().default(true),
+  heroVideoUrl: z.string().trim().max(1000).default('/hero-bg.mp4'),
   uiControls: uiControlsSchema.default(DEFAULT_UI_CONTROLS),
 });
 export type PlatformSettings = z.infer<typeof platformSettingsSchema>;

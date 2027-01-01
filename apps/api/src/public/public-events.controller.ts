@@ -45,6 +45,11 @@ export class PublicEventsController {
     return this.pub.activeAnnouncements();
   }
 
+  @Get('site-config')
+  siteConfig() {
+    return this.pub.getSiteConfig();
+  }
+
   @Get('events/:slug')
   getEvent(
     @Param('slug') slug: string,

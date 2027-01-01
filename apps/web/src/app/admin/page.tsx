@@ -263,7 +263,12 @@ export default function AdminPortalPage() {
         setLicensePackages(pkgs);
         setOrgLicenses(orgs);
       } else if (sec === 'branding') {
-        setBranding(await adminFetch('/admin/branding'));
+        const [b, s] = await Promise.all([
+          adminFetch<{ settings: any; assets: any[] }>('/admin/branding'),
+          adminFetch<any>('/admin/settings').catch(() => null),
+        ]);
+        setBranding(b);
+        if (s) setSettings(s);
       } else if (sec === 'organizers') {
         const res = await adminFetch<{ items: any[] }>('/admin/organizers?page=1&pageSize=50');
         setOrganizers(res.items);
@@ -1444,6 +1449,113 @@ export default function AdminPortalPage() {
                 Save branding settings
               </button>
             </form>
+
+            {/* Home Page Hero Background Video Manager (Option B: URL + Toggle + Live Preview) */}
+            {settings && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError(null);
+                  setNotice(null);
+                  try {
+                    const nextSettings = {
+                      ...settings,
+                      heroVideoEnabled: settings.heroVideoEnabled !== false,
+                      heroVideoUrl:
+                        (settings.heroVideoUrl ?? '').trim() || '/hero-bg.mp4',
+                    };
+                    await adminFetch('/admin/settings', {
+                      method: 'PUT',
+                      json: nextSettings,
+                    });
+                    setSettings(nextSettings);
+                    setNotice('Home page hero video settings saved.');
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Unable to save hero video');
+                  }
+                }}
+                className="ev-card p-6 space-y-4 lg:col-span-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-bold text-lg">Home Page Hero Background Video</h2>
+                    <p className="text-xs text-[var(--ev-muted)]">
+                      Paste any hosted MP4 or WebM video URL (or keep the built-in{' '}
+                      <code>/hero-bg.mp4</code>) — updates the public home page immediately without
+                      redeploying.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        heroVideoEnabled: true,
+                        heroVideoUrl: '/hero-bg.mp4',
+                      })
+                    }
+                    className="ev-btn-secondary text-xs !min-h-[34px]"
+                  >
+                    Reset to default
+                  </button>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-medium">
+                  <input
+                    type="checkbox"
+                    checked={settings.heroVideoEnabled !== false}
+                    onChange={(e) =>
+                      setSettings({ ...settings, heroVideoEnabled: e.target.checked })
+                    }
+                  />
+                  Enable background video on the Home page hero section
+                </label>
+
+                <div className="grid md:grid-cols-12 gap-4 items-start">
+                  <div className="md:col-span-7 space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium mb-1">
+                        Hero Video URL (MP4 / WebM)
+                      </label>
+                      <input
+                        className="ev-input text-sm"
+                        placeholder="/hero-bg.mp4 or https://cdn.example.com/hero.mp4"
+                        value={settings.heroVideoUrl ?? '/hero-bg.mp4'}
+                        onChange={(e) =>
+                          setSettings({ ...settings, heroVideoUrl: e.target.value })
+                        }
+                      />
+                    </div>
+                    <button type="submit" className="ev-btn-primary text-xs">
+                      Save Hero Video Settings
+                    </button>
+                  </div>
+
+                  <div className="md:col-span-5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ev-muted)] mb-1">
+                      Live Preview
+                    </p>
+                    <div className="relative rounded-xl overflow-hidden border border-[var(--ev-border)] bg-[#04091A] aspect-video flex items-center justify-center">
+                      {settings.heroVideoEnabled !== false &&
+                      (settings.heroVideoUrl ?? '/hero-bg.mp4').trim() ? (
+                        <video
+                          key={(settings.heroVideoUrl ?? '/hero-bg.mp4').trim()}
+                          autoPlay
+                          loop
+                          muted
+                          playsInline
+                          className="w-full h-full object-cover"
+                        >
+                          <source src={(settings.heroVideoUrl ?? '/hero-bg.mp4').trim()} />
+                        </video>
+                      ) : (
+                        <span className="text-xs text-white/60">Video disabled</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </form>
+            )}
           </div>
         )}
 
