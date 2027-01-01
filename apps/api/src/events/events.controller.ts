@@ -230,6 +230,19 @@ export class EventsController {
     return this.events.addCategory(orgId, eventId, ctx.user.id, body, req);
   }
 
+  @Patch(':eventId/categories/:categoryId')
+  @OrgRoles('OWNER', 'ADMIN', 'MANAGER')
+  updateCategory(
+    @Param('orgId') orgId: string,
+    @Param('eventId') eventId: string,
+    @Param('categoryId') categoryId: string,
+    @CurrentAuth() ctx: AuthContext,
+    @Body(new ZodValidationPipe(ticketCategorySchema.partial())) body: Partial<TicketCategoryInput>,
+    @Req() req: Request,
+  ) {
+    return this.events.updateCategory(orgId, eventId, categoryId, ctx.user.id, body, req);
+  }
+
   @Delete(':eventId/categories/:categoryId')
   @OrgRoles('OWNER', 'ADMIN', 'MANAGER')
   deleteCategory(

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -851,13 +852,24 @@ export class EventsService {
   ) {
     const event = await this.prisma.client.event.findFirst({
       where: { id: eventId, organizationId: orgId },
+      include: { ticketCategories: { select: { id: true, name: true } } },
     });
     if (!event) throw new NotFoundException('Event not found');
+
+    const normalizedName = input.name.trim().toLowerCase();
+    const dup = event.ticketCategories.find(
+      (c) => c.name.trim().toLowerCase() === normalizedName,
+    );
+    if (dup) {
+      throw new ConflictException(
+        `Ticket category "${dup.name}" already exists for this event. Edit the existing category to update its quantity or rate.`,
+      );
+    }
 
     const cat = await this.prisma.client.ticketCategory.create({
       data: {
         eventId,
-        name: input.name,
+        name: input.name.trim(),
         priceMinor: input.priceMinor,
         capacity: input.capacity,
         sold: 0,
@@ -873,10 +885,80 @@ export class EventsService {
       action: 'event.category.add',
       entity: 'TicketCategory',
       entityId: cat.id,
-      data: { name: cat.name, priceMinor: cat.priceMinor },
+      data: { name: cat.name, priceMinor: cat.priceMinor, capacity: cat.capacity },
       req,
     });
     return cat;
+  }
+
+  async updateCategory(
+    orgId: string,
+    eventId: string,
+    categoryId: string,
+    actorId: string,
+    input: Partial<TicketCategoryInput>,
+    req: Request,
+  ) {
+    const cat = await this.prisma.client.ticketCategory.findFirst({
+      where: { id: categoryId, eventId, event: { organizationId: orgId } },
+      include: {
+        event: {
+          select: {
+            status: true,
+            endsAt: true,
+            ticketCategories: { select: { id: true, name: true } },
+          },
+        },
+      },
+    });
+    if (!cat) throw new NotFoundException('Ticket category not found');
+    if (cat.event.status === 'COMPLETED' || cat.event.status === 'CANCELLED') {
+      throw new BadRequestException('Cannot modify ticket categories after an event has ended or been cancelled');
+    }
+
+    const minAllowedCapacity = cat.sold + cat.held;
+    if (input.capacity !== undefined && input.capacity < minAllowedCapacity) {
+      throw new BadRequestException(
+        `Quantity cannot be less than already issued/held tickets (${minAllowedCapacity}).`,
+      );
+    }
+
+    if (input.name !== undefined) {
+      const normalized = input.name.trim().toLowerCase();
+      const dup = cat.event.ticketCategories.find(
+        (other) => other.id !== cat.id && other.name.trim().toLowerCase() === normalized,
+      );
+      if (dup) {
+        throw new ConflictException(`Another ticket category named "${dup.name}" already exists.`);
+      }
+    }
+
+    const updated = await this.prisma.client.ticketCategory.update({
+      where: { id: cat.id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.priceMinor !== undefined ? { priceMinor: input.priceMinor } : {}),
+        ...(input.capacity !== undefined ? { capacity: input.capacity } : {}),
+        ...(input.maxPerOrder !== undefined ? { maxPerOrder: input.maxPerOrder } : {}),
+        ...(input.audience !== undefined ? { audience: input.audience } : {}),
+      },
+    });
+
+    await this.audit.log({
+      organizationId: orgId,
+      actorId,
+      action: 'event.category.update',
+      entity: 'TicketCategory',
+      entityId: cat.id,
+      data: {
+        previousPriceMinor: cat.priceMinor,
+        priceMinor: updated.priceMinor,
+        previousCapacity: cat.capacity,
+        capacity: updated.capacity,
+      },
+      req,
+    });
+    return updated;
   }
 
   async deleteCategory(

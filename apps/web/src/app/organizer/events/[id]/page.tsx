@@ -201,6 +201,10 @@ export default function ManageEventPage() {
   const [catAudience, setCatAudience] = useState('GENERAL');
   const [catPrice, setCatPrice] = useState('0');
   const [catCap, setCatCap] = useState('100');
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editCatPrice, setEditCatPrice] = useState('0');
+  const [editCatCapacity, setEditCatCapacity] = useState('100');
+  const [savingCat, setSavingCat] = useState(false);
   const [allowCash, setAllowCash] = useState(true);
   const [allowOnline, setAllowOnline] = useState(true);
   const [cashNotes, setCashNotes] = useState('Pay in cash at the venue desk upon arrival.');
@@ -819,38 +823,139 @@ export default function ManageEventPage() {
                   {(!event.ticketCategories || event.ticketCategories.length === 0) && (
                     <EmptyState message="No ticket categories yet. Without categories, registrations are free." />
                   )}
-                  {event.ticketCategories?.map((c) => (
-                    <div key={c.id} className="ev-card p-4 flex items-center justify-between gap-3">
-                      <div>
-                        <p className="font-bold flex items-center gap-2 flex-wrap">
-                          {c.name}
-                          {c.audience && c.audience !== 'GENERAL' && (
-                            <span className="px-2 py-0.5 rounded bg-[var(--ev-blue)]/10 text-[var(--ev-blue)] text-[10px] font-bold uppercase">
-                              {c.audience.replace(/_/g, ' ')}
-                            </span>
-                          )}
-                          <span className="text-[var(--ev-blue)]">
-                            {c.priceMinor > 0 ? formatMoney(c.priceMinor, event.currency) : 'Free'}
-                          </span>
-                        </p>
-                        <p className="text-xs text-[var(--ev-muted)]">
-                          {c.sold} sold / {c.capacity} capacity · Admits {c.admitCount}
-                        </p>
+                  {event.ticketCategories?.map((c) => {
+                    const isEditing = editingCatId === c.id;
+                    const dec = currencyDecimals(event.currency);
+                    return (
+                      <div key={c.id} className="ev-card p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="font-bold flex items-center gap-2 flex-wrap">
+                              {c.name}
+                              {c.audience && c.audience !== 'GENERAL' && (
+                                <span className="px-2 py-0.5 rounded bg-[var(--ev-blue)]/10 text-[var(--ev-blue)] text-[10px] font-bold uppercase">
+                                  {c.audience.replace(/_/g, ' ')}
+                                </span>
+                              )}
+                              <span className="text-[var(--ev-blue)]">
+                                {c.priceMinor > 0 ? formatMoney(c.priceMinor, event.currency) : 'Free'}
+                              </span>
+                            </p>
+                            <p className="text-xs text-[var(--ev-muted)]">
+                              {c.sold} sold / {c.capacity} capacity · Admits {c.admitCount}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingCatId(null);
+                                } else {
+                                  setEditingCatId(c.id);
+                                  setEditCatPrice((c.priceMinor / 10 ** dec).toFixed(dec));
+                                  setEditCatCapacity(String(c.capacity));
+                                  setError(null);
+                                }
+                              }}
+                              className="text-xs text-[var(--ev-blue)] font-semibold hover:underline"
+                            >
+                              {isEditing ? 'Close' : 'Edit'}
+                            </button>
+                            {c.sold === 0 && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await apiFetch(`/orgs/${orgId}/events/${id}/categories/${c.id}`, {
+                                    method: 'DELETE',
+                                  }).catch((e) => setError(e.message));
+                                  await load();
+                                }}
+                                className="text-xs text-[#C62828] font-semibold hover:underline"
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              setError(null);
+                              const nextCap = Number(editCatCapacity);
+                              if (!Number.isInteger(nextCap) || nextCap < c.sold) {
+                                setError(
+                                  `Quantity cannot be less than already issued tickets (${c.sold}).`,
+                                );
+                                return;
+                              }
+                              const nextPriceMinor = Math.max(
+                                0,
+                                Math.round(Number(editCatPrice || 0) * 10 ** dec),
+                              );
+                              setSavingCat(true);
+                              try {
+                                await apiFetch(`/orgs/${orgId}/events/${id}/categories/${c.id}`, {
+                                  method: 'PATCH',
+                                  json: {
+                                    priceMinor: nextPriceMinor,
+                                    capacity: nextCap,
+                                  },
+                                });
+                                setEditingCatId(null);
+                                setNotice(`Updated "${c.name}" rate and quantity.`);
+                                await load();
+                              } catch (err) {
+                                setError(
+                                  err instanceof Error ? err.message : 'Unable to update category',
+                                );
+                              } finally {
+                                setSavingCat(false);
+                              }
+                            }}
+                            className="pt-3 border-t border-[var(--ev-border)] grid sm:grid-cols-3 gap-3 items-end"
+                          >
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[var(--ev-muted)] mb-1">
+                                Rate ({event.currency})
+                              </label>
+                              <input
+                                type="number"
+                                step="any"
+                                min={0}
+                                className="ev-input !min-h-[38px] text-sm"
+                                value={editCatPrice}
+                                onChange={(e) => setEditCatPrice(e.target.value)}
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[var(--ev-muted)] mb-1">
+                                Quantity (min {c.sold})
+                              </label>
+                              <input
+                                type="number"
+                                min={Math.max(1, c.sold)}
+                                className="ev-input !min-h-[38px] text-sm"
+                                value={editCatCapacity}
+                                onChange={(e) => setEditCatCapacity(e.target.value)}
+                                required
+                              />
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={savingCat}
+                              className="ev-btn-primary !min-h-[38px] text-xs"
+                            >
+                              {savingCat ? 'Saving...' : 'Save changes'}
+                            </button>
+                          </form>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiFetch(`/orgs/${orgId}/events/${id}/categories/${c.id}`, {
-                            method: 'DELETE',
-                          }).catch((e) => setError(e.message));
-                          await load();
-                        }}
-                        className="text-xs text-[#C62828] font-semibold hover:underline"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <form onSubmit={savePaymentSettings} className="ev-card p-5 space-y-3">
@@ -893,20 +998,27 @@ export default function ManageEventPage() {
                     { label: 'VIP', name: 'VIP Pass', aud: 'VIP', price: '50' },
                     { label: 'Student Discount', name: 'Student Pass (Discount)', aud: 'STUDENT', price: '10' },
                     { label: 'Early Bird', name: 'Early Bird Pass', aud: 'EARLY_BIRD', price: '15' },
-                  ].map((p) => (
-                    <button
-                      key={p.label}
-                      type="button"
-                      onClick={() => {
-                        setCatName(p.name);
-                        setCatAudience(p.aud);
-                        setCatPrice(p.price);
-                      }}
-                      className="px-2 py-1 rounded-lg border border-[var(--ev-border)] text-[11px] font-semibold hover:border-[var(--ev-blue)]"
-                    >
-                      + {p.label}
-                    </button>
-                  ))}
+                  ].map((p) => {
+                    const alreadyExists = (event.ticketCategories ?? []).some(
+                      (existing) => existing.name.trim().toLowerCase() === p.name.toLowerCase(),
+                    );
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        disabled={alreadyExists}
+                        onClick={() => {
+                          setCatName(p.name);
+                          setCatAudience(p.aud);
+                          setCatPrice(p.price);
+                        }}
+                        className="px-2 py-1 rounded-lg border border-[var(--ev-border)] text-[11px] font-semibold hover:border-[var(--ev-blue)] disabled:opacity-45 disabled:cursor-not-allowed"
+                        title={alreadyExists ? `${p.name} is already added — edit it on the left` : `Fill ${p.name}`}
+                      >
+                        {alreadyExists ? `✓ ${p.label}` : `+ ${p.label}`}
+                      </button>
+                    );
+                  })}
                 </div>
                 <input
                   className="ev-input"
@@ -927,25 +1039,35 @@ export default function ManageEventPage() {
                   <option value="GROUP">Group</option>
                   <option value="MEMBER">Member</option>
                 </select>
-                <input
-                  type="number"
-                  step="any"
-                  min={0}
-                  className="ev-input"
-                  placeholder={`Price in ${event.currency} (0 for free)`}
-                  value={catPrice}
-                  onChange={(e) => setCatPrice(e.target.value)}
-                  required
-                />
-                <input
-                  type="number"
-                  min={1}
-                  className="ev-input"
-                  placeholder="Capacity"
-                  value={catCap}
-                  onChange={(e) => setCatCap(e.target.value)}
-                  required
-                />
+                <div>
+                  <label className="block text-xs font-medium text-[var(--ev-muted)] mb-1">
+                    Rate / Price ({event.currency}) — 0 for free
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min={0}
+                    className="ev-input"
+                    placeholder={`Price in ${event.currency} (0 for free)`}
+                    value={catPrice}
+                    onChange={(e) => setCatPrice(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[var(--ev-muted)] mb-1">
+                    Ticket Quantity / Capacity
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    className="ev-input"
+                    placeholder="Capacity"
+                    value={catCap}
+                    onChange={(e) => setCatCap(e.target.value)}
+                    required
+                  />
+                </div>
                 <button type="submit" className="ev-btn-primary w-full">
                   Add category
                 </button>
