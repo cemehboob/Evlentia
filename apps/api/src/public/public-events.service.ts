@@ -354,6 +354,7 @@ export class PublicEventsService {
       paymentSettings: {
         allowCash: paySettings?.allowCash ?? true,
         allowOnline: paySettings?.allowOnline ?? true,
+        allowBankTransfer: paySettings?.allowBankTransfer ?? true,
         cashInstructions:
           paySettings?.cashInstructions ?? 'Pay in cash at the venue desk upon arrival.',
       },
@@ -510,6 +511,7 @@ export class PublicEventsService {
     const paySettings = {
       allowCash: true,
       allowOnline: true,
+      allowBankTransfer: true,
       cashInstructions: 'Pay in cash at the venue desk upon arrival.',
       ...(((event.settings ?? {}) as { payment?: Partial<PaymentSettings> }).payment ?? {}),
     };
@@ -625,7 +627,7 @@ export class PublicEventsService {
       } else {
         if (!input.paymentMethod || input.paymentMethod === 'FREE') {
           throw new BadRequestException(
-            'Choose a payment method (Cash or Online) for paid tickets',
+            'Choose a payment method (Cash, Online, or Bank Transfer) for paid tickets',
           );
         }
         if (input.paymentMethod === 'CASH' && !paySettings.allowCash) {
@@ -633,6 +635,9 @@ export class PublicEventsService {
         }
         if (input.paymentMethod === 'ONLINE_SANDBOX' && !paySettings.allowOnline) {
           throw new BadRequestException('Online payment is not enabled for this event');
+        }
+        if (input.paymentMethod === 'BANK_TRANSFER' && !paySettings.allowBankTransfer) {
+          throw new BadRequestException('Bank / Wallet transfer is not enabled for this event');
         }
         paymentMethod = input.paymentMethod;
       }
@@ -743,9 +748,22 @@ export class PublicEventsService {
         });
       }
 
-      const orderStatus = paymentMethod === 'CASH' ? 'PENDING_CASH' : 'PAID';
-      const paymentStatus = paymentMethod === 'CASH' ? 'PENDING_CASH' : 'PAID';
-      const ticketStatus = paymentMethod === 'CASH' ? 'PENDING_PAYMENT' : 'ACTIVE';
+      const orderStatus =
+        paymentMethod === 'CASH'
+          ? 'PENDING_CASH'
+          : paymentMethod === 'BANK_TRANSFER'
+            ? 'PENDING_VERIFICATION'
+            : 'PAID';
+      const paymentStatus =
+        paymentMethod === 'CASH'
+          ? 'PENDING_CASH'
+          : paymentMethod === 'BANK_TRANSFER'
+            ? 'PENDING'
+            : 'PAID';
+      const ticketStatus =
+        paymentMethod === 'CASH' || paymentMethod === 'BANK_TRANSFER'
+          ? 'PENDING_PAYMENT'
+          : 'ACTIVE';
 
       // Promo code / coupon discount
       let couponId: string | null = null;
@@ -937,16 +955,114 @@ export class PublicEventsService {
       paymentStatus,
     } = txResult;
 
-    // Enforce organizer ticket-count license quota (controlled by Admin)
-    await this.licenses.consumeTicketsForCheckout(
-      event.organizationId,
-      totalQuantity,
-      order.totalMinor === 0,
-      result.reference,
-    );
+    const awaitingPaymentProof = paymentMethod === 'BANK_TRANSFER' && order.totalMinor > 0;
+
+    // Enforce organizer ticket-count license quota (controlled by Admin).
+    // For BANK_TRANSFER orders, credits are consumed atomically when the organizer approves the payment slip.
+    if (!awaitingPaymentProof) {
+      await this.licenses.consumeTicketsForCheckout(
+        event.organizationId,
+        totalQuantity,
+        order.totalMinor === 0,
+        result.reference,
+      );
+    }
 
     const passToken = signPassAccessToken(result.reference);
     const passUrl = `${env.webUrl}/pass/${result.reference}?t=${encodeURIComponent(passToken)}`;
+
+    if (awaitingPaymentProof) {
+      const amountDisplay = formatMoney(order.totalMinor, order.currency);
+      if (result.email) {
+        await this.queue.sendEmail({
+          to: result.email,
+          subject: `Booking Pending Payment Proof: ${event.title} (${result.reference})`,
+          text: [
+            `Hello ${result.name},`,
+            '',
+            `Your booking for ${event.title} has been created and is awaiting your payment slip.`,
+            `Booking Reference: ${result.reference}`,
+            `Amount Due: ${amountDisplay}`,
+            `When: ${formatRange(event.startsAt, event.endsAt, event.timezone)}`,
+            '',
+            'Please upload your bank/wallet transfer slip on the booking page.',
+            'Your QR tickets will be issued and emailed as soon as the organizer verifies and approves your payment.',
+          ].join('\n'),
+        });
+      }
+
+      await this.audit.log({
+        organizationId: event.organizationId,
+        actorId: userId,
+        action: 'attendee.register.pending_verification',
+        entity: 'Attendee',
+        entityId: result.id,
+        data: {
+          eventId: event.id,
+          reference: result.reference,
+          paymentMethod,
+          totalMinor: order.totalMinor,
+        },
+        req,
+      });
+
+      return {
+        reference: result.reference,
+        attendeeId: result.id,
+        name: result.name,
+        email: result.email,
+        mobile: result.mobile,
+        awaitingPaymentProof: true,
+        orderStatus: 'PENDING_VERIFICATION',
+        pass: {
+          ticketId: ticket.id,
+          serial: ticket.serial,
+          categoryName: category.name,
+          admitCount: ticket.admitCount,
+          ticketStatus: ticket.status,
+          paymentMethod,
+          paymentStatus,
+          totalMinor: order.totalMinor,
+          currency: order.currency,
+          cashInstructions: null,
+          qrImageUrl: null,
+          qrDataUrl: null,
+          passUrl,
+          passToken,
+        },
+        passes: issuedTickets.map((item) => ({
+          ticketId: item.ticket.id,
+          serial: item.ticket.serial,
+          categoryName: item.categoryName,
+          admitCount: item.ticket.admitCount,
+          ticketStatus: item.ticket.status,
+          paymentMethod,
+          paymentStatus,
+          totalMinor: order.totalMinor,
+          currency: order.currency,
+          cashInstructions: null,
+          qrImageUrl: null,
+          qrDataUrl: null,
+          passUrl,
+        })),
+        event: {
+          id: event.id,
+          title: event.title,
+          slug: event.slug,
+          timezone: event.timezone,
+          startsAt: event.startsAt,
+          endsAt: event.endsAt,
+          venueName: event.venueName,
+          onlineUrl: event.onlineUrl,
+        },
+        sessions: result.registrations.map((r) => ({
+          id: r.session.id,
+          name: r.session.name,
+          startsAt: r.session.startsAt,
+          endsAt: r.session.endsAt,
+        })),
+      };
+    }
 
     // Generate QR PNG image for EVERY issued ticket
     const passPayloads = await Promise.all(
@@ -1296,6 +1412,7 @@ export class PublicEventsService {
         },
       },
       sessions: attendee.registrations.map((r) => r.session),
+      orderStatus: order?.status ?? null,
       pass: ticket
         ? {
             ticketId: ticket.id,
@@ -1311,13 +1428,31 @@ export class PublicEventsService {
               payment?.provider === 'CASH'
                 ? (paySettings?.cashInstructions ?? 'Pay in cash at the venue desk upon arrival.')
                 : null,
-            qrImageUrl: qrKey
-              ? `${env.apiUrl}/api/v1/media/${qrKey}?sig=${encodeURIComponent(signMediaToken(qrKey))}`
-              : null,
+            qrImageUrl:
+              order?.status === 'PENDING_VERIFICATION'
+                ? null
+                : qrKey
+                  ? `${env.apiUrl}/api/v1/media/${qrKey}?sig=${encodeURIComponent(signMediaToken(qrKey))}`
+                  : null,
           }
         : null,
       passes: await Promise.all(
         attendee.tickets.map(async (t) => {
+          if (order?.status === 'PENDING_VERIFICATION') {
+            return {
+              ticketId: t.id,
+              serial: t.serial,
+              categoryName: t.category.name,
+              admitCount: t.admitCount,
+              ticketStatus: t.status,
+              paymentMethod: payment?.provider ?? 'BANK_TRANSFER',
+              paymentStatus: payment?.status ?? 'PENDING',
+              totalMinor: order?.totalMinor ?? 0,
+              currency: order?.currency ?? attendee.event.currency,
+              cashInstructions: null,
+              qrImageUrl: null,
+            };
+          }
           const tQrKey = `passes/${attendee.eventId}/${t.id}.png`;
           let tQrUrl = `${env.apiUrl}/api/v1/media/${tQrKey}?sig=${encodeURIComponent(signMediaToken(tQrKey))}`;
           // On Vercel serverless, regenerate inline QR data URL from the ticket's active credential

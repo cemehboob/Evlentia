@@ -9,6 +9,7 @@ import { EmptyState, ErrorBanner, LoadingSkeleton, StatusBadge } from '@/compone
 import { useAuth } from '@/components/auth-provider';
 import { API_BASE, apiFetch } from '@/lib/api';
 import { OrganizerCreditsWallet } from '@/components/organizer/credits-wallet';
+import { OrganizerPaymentProofsPanel } from '@/components/organizer/payment-proofs-panel';
 
 interface OrgDetail {
   id: string;
@@ -673,6 +674,11 @@ function OrgSettingsContent() {
               Change password
             </button>
           </form>
+
+          {/* v1.4 Receiving Accounts & Payment Slip Review Queue */}
+          <div className="lg:col-span-2">
+            <OrganizerPaymentProofsPanel orgId={orgId} defaultCurrency={org.currency} />
+          </div>
         </div>
       )}
     </div>

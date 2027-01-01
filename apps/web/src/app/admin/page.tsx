@@ -41,6 +41,7 @@ const COMMON_TIMEZONES = [
 import { adminFetch, API_BASE } from '@/lib/admin-api';
 import { AdminChart } from '@/components/admin/echart';
 import { AdminCreditsPanel } from '@/components/admin/credits-panel';
+import { AdminAiWhatsAppPanel } from '@/components/admin/ai-whatsapp-panel';
 
 type Section =
   | 'overview'
@@ -48,6 +49,7 @@ type Section =
   | 'analytics'
   | 'credits'
   | 'licenses'
+  | 'ai-whatsapp'
   | 'branding'
   | 'organizers'
   | 'users'
@@ -394,6 +396,7 @@ export default function AdminPortalPage() {
     ['analytics', 'Platform Analytics'],
     ['credits', 'Ticket Credits & Quotas'],
     ['licenses', 'Licenses & FX Rates'],
+    ['ai-whatsapp', 'AI & WhatsApp'],
     ['branding', 'Settings → Branding'],
     ['organizers', 'Organizers'],
     ['users', 'Users & Roles'],
@@ -562,6 +565,8 @@ export default function AdminPortalPage() {
         )}
 
         {section === 'scanner' && <AdminTicketScanner />}
+
+        {section === 'ai-whatsapp' && <AdminAiWhatsAppPanel />}
 
         {section === 'overview' && overview && (
           <div className="space-y-6">

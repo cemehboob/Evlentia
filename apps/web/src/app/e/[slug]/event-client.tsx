@@ -14,7 +14,7 @@ import {
 } from '@eventora/contracts';
 import { PublicHeader } from '@/components/shell';
 import { ErrorBanner, LoadingSkeleton, StatusBadge } from '@/components/states';
-import { ApiError, apiFetch } from '@/lib/api';
+import { ApiError, API_BASE, apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/auth-provider';
 
 interface SessionItem {
@@ -94,6 +94,7 @@ interface PublicEventDetail {
   paymentSettings?: {
     allowCash: boolean;
     allowOnline: boolean;
+    allowBankTransfer?: boolean;
     cashInstructions: string;
   };
   ticketCategories?: TicketCategoryItem[];
@@ -146,6 +147,8 @@ export function EventPageClient({ slug }: { slug: string }) {
     name: string;
     email?: string | null;
     mobile?: string | null;
+    awaitingPaymentProof?: boolean;
+    orderStatus?: string;
     pass: {
       serial: string;
       categoryName: string;
@@ -156,12 +159,43 @@ export function EventPageClient({ slug }: { slug: string }) {
       totalMinor: number;
       currency: string;
       cashInstructions: string | null;
-      qrDataUrl: string;
-      qrImageUrl: string;
+      qrDataUrl: string | null;
+      qrImageUrl: string | null;
       passUrl: string;
       passToken?: string;
     };
     sessions: { id: string; name: string }[];
+  } | null>(null);
+
+  // v1.4 Bank / Wallet transfer receiving accounts & slip upload state
+  const [receivingAccounts, setReceivingAccounts] = useState<
+    {
+      id: string;
+      type: string;
+      label: string;
+      bankName?: string | null;
+      accountTitle?: string | null;
+      accountNumber?: string | null;
+      iban?: string | null;
+      walletId?: string | null;
+      currency: string;
+      instructions?: string | null;
+    }[]
+  >([]);
+  const [slipMethodId, setSlipMethodId] = useState('');
+  const [slipRef, setSlipRef] = useState('');
+  const [slipDate, setSlipDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [slipAmount, setSlipAmount] = useState('');
+  const [slipFile, setSlipFile] = useState<File | null>(null);
+  const [slipWhatsappOptIn, setSlipWhatsappOptIn] = useState(true);
+  const [slipSubmitting, setSlipSubmitting] = useState(false);
+  const [slipError, setSlipError] = useState<string | null>(null);
+  const [slipResult, setSlipResult] = useState<{
+    proofId: string;
+    status: string;
+    matchResult: string;
+    checks?: { field: string; status: string; message?: string | null }[];
+    aiFailureReason?: string | null;
   } | null>(null);
 
   // Viewer local timezone (show when different from event timezone)
@@ -191,6 +225,13 @@ export function EventPageClient({ slug }: { slug: string }) {
         if (tok) headers['X-Event-Unlock'] = tok;
         const data = await apiFetch<PublicEventDetail>(`/public/events/${slug}`, { headers });
         setEvent(data);
+        apiFetch<{ items: typeof receivingAccounts }>(`/public/events/${slug}/payment-methods`)
+          .then((res) => {
+            const list = res.items ?? [];
+            setReceivingAccounts(list);
+            if (list.length > 0) setSlipMethodId((prev) => prev || list[0].id);
+          })
+          .catch(() => {});
         if (!data.locked && data.sessions && data.sessions.length > 0) {
           setSelectedSessions((prev) =>
             prev.length > 0 ? prev : [data.sessions![0].id],
@@ -278,6 +319,8 @@ export function EventPageClient({ slug }: { slug: string }) {
         name: string;
         email?: string | null;
         mobile?: string | null;
+        awaitingPaymentProof?: boolean;
+        orderStatus?: string;
         pass: {
           serial: string;
           categoryName: string;
@@ -288,8 +331,8 @@ export function EventPageClient({ slug }: { slug: string }) {
           totalMinor: number;
           currency: string;
           cashInstructions: string | null;
-          qrDataUrl: string;
-          qrImageUrl: string;
+          qrDataUrl: string | null;
+          qrImageUrl: string | null;
           passUrl: string;
         };
         sessions: { id: string; name: string }[];
@@ -317,6 +360,10 @@ export function EventPageClient({ slug }: { slug: string }) {
         },
       });
       setConfirmation(res);
+      if (res.pass?.totalMinor > 0) {
+        const decimals = res.pass.currency === 'BHD' || res.pass.currency === 'KWD' || res.pass.currency === 'OMR' ? 3 : 2;
+        setSlipAmount((res.pass.totalMinor / Math.pow(10, decimals)).toFixed(decimals));
+      }
       await load();
     } catch (err) {
       if (
@@ -677,9 +724,11 @@ export function EventPageClient({ slug }: { slug: string }) {
                     <div className="space-y-4">
                       <div className="rounded-xl bg-[#12945A]/10 border border-[#12945A]/30 p-4 space-y-1">
                         <p className="text-[#12945A] font-bold text-base">
-                          ✓ {confirmation.pass.paymentMethod === 'CASH'
-                            ? 'Reserved — Cash due at venue'
-                            : 'Booking confirmed & QR Pass ready'}
+                          ✓ {confirmation.awaitingPaymentProof || confirmation.pass.paymentMethod === 'BANK_TRANSFER'
+                            ? 'Booking reserved — Upload Payment Slip'
+                            : confirmation.pass.paymentMethod === 'CASH'
+                              ? 'Reserved — Cash due at venue'
+                              : 'Booking confirmed & QR Pass ready'}
                         </p>
                         <p className="text-xs">
                           Serial: <code className="font-mono font-bold">{confirmation.pass.serial}</code> ·
@@ -687,58 +736,279 @@ export function EventPageClient({ slug }: { slug: string }) {
                         </p>
                       </div>
 
-                      {confirmation.pass.paymentMethod === 'CASH' && (
-                        <div className="rounded-xl border border-[#FF9A00]/60 bg-[#FFF3CD] text-[#664D03] dark:bg-[#FF9A00]/20 dark:text-[#FFE08A] p-3 text-xs space-y-1">
-                          <p className="font-bold">
-                            Cash due:{' '}
-                            {formatMoney(confirmation.pass.totalMinor, confirmation.pass.currency)}
-                          </p>
-                          {confirmation.pass.cashInstructions && (
-                            <p className="opacity-90">{confirmation.pass.cashInstructions}</p>
+                      {confirmation.awaitingPaymentProof || !confirmation.pass.qrDataUrl ? (
+                        <div className="space-y-4">
+                          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-1">
+                            <p className="font-bold text-amber-400">
+                              Amount Due:{' '}
+                              {formatMoney(confirmation.pass.totalMinor, confirmation.pass.currency)}
+                            </p>
+                            <p className="text-[var(--ev-muted)]">
+                              Transfer the amount to the organizer&apos;s account below and upload your receipt/slip. Your QR tickets will be issued and sent automatically once the organizer approves your payment.
+                            </p>
+                          </div>
+
+                          {receivingAccounts.length > 0 && (
+                            <div className="rounded-xl border border-[var(--ev-border)] bg-[var(--ev-surface)] p-3 text-xs space-y-2">
+                              <div className="font-bold uppercase tracking-wider text-[10px] text-[var(--ev-muted)]">
+                                Organizer Receiving Accounts
+                              </div>
+                              {receivingAccounts.map((acc) => (
+                                <div key={acc.id} className="rounded-lg border border-[var(--ev-border)] p-2.5 space-y-0.5">
+                                  <div className="font-semibold">
+                                    {acc.label} ({acc.type} · {acc.currency})
+                                  </div>
+                                  {acc.bankName && <div className="text-[var(--ev-muted)]">Bank: {acc.bankName}</div>}
+                                  {acc.accountTitle && <div className="text-[var(--ev-muted)]">Title: {acc.accountTitle}</div>}
+                                  {acc.accountNumber && <div className="font-mono">Acct: {acc.accountNumber}</div>}
+                                  {acc.iban && <div className="font-mono">IBAN: {acc.iban}</div>}
+                                  {acc.walletId && <div className="font-mono">Wallet ID: {acc.walletId}</div>}
+                                  {acc.instructions && <div className="italic text-[var(--ev-muted)]">{acc.instructions}</div>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {slipResult ? (
+                            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 space-y-2.5 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-emerald-400">
+                                  ✓ Payment Slip Submitted — Pending Organizer Approval
+                                </span>
+                                <span className="rounded bg-black/20 px-2 py-0.5 font-mono text-[10px]">
+                                  AI: {slipResult.matchResult}
+                                </span>
+                              </div>
+                              <p className="text-[var(--ev-muted)]">
+                                Your slip has been scanned and sent to the organizer&apos;s review queue. You will receive your QR pass by email
+                                {slipWhatsappOptIn ? ' and WhatsApp' : ''} as soon as it is approved.
+                              </p>
+                              {slipResult.checks && slipResult.checks.length > 0 && (
+                                <div className="space-y-1 pt-1">
+                                  {slipResult.checks.map((c, idx) => (
+                                    <div key={idx} className="flex items-center justify-between text-[11px]">
+                                      <span className="font-semibold">{c.field}</span>
+                                      <span
+                                        className={
+                                          c.status === 'PASS'
+                                            ? 'text-emerald-400 font-bold'
+                                            : c.status === 'FAIL'
+                                              ? 'text-red-400 font-bold'
+                                              : 'text-amber-400 font-bold'
+                                        }
+                                      >
+                                        {c.status}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSlipResult(null)}
+                                className="text-[11px] text-[var(--ev-blue)] underline"
+                              >
+                                Upload a different / clearer slip
+                              </button>
+                            </div>
+                          ) : (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                if (!slipFile) {
+                                  setSlipError('Please select a payment slip image (JPG/PNG) or PDF.');
+                                  return;
+                                }
+                                setSlipSubmitting(true);
+                                setSlipError(null);
+                                try {
+                                  const decimals =
+                                    confirmation.pass.currency === 'BHD' ||
+                                    confirmation.pass.currency === 'KWD' ||
+                                    confirmation.pass.currency === 'OMR'
+                                      ? 3
+                                      : 2;
+                                  const amountMinor = Math.round(
+                                    Number(slipAmount || 0) * Math.pow(10, decimals),
+                                  );
+                                  const fd = new FormData();
+                                  fd.append('file', slipFile);
+                                  if (slipMethodId) fd.append('paymentMethodId', slipMethodId);
+                                  fd.append('enteredReference', slipRef.trim());
+                                  fd.append('enteredDate', slipDate);
+                                  fd.append('enteredAmountMinor', String(amountMinor));
+                                  fd.append('whatsappOptIn', String(slipWhatsappOptIn));
+
+                                  const resp = await fetch(
+                                    `${API_BASE}/public/orders/${encodeURIComponent(confirmation.reference)}/payment-proof`,
+                                    { method: 'POST', body: fd, credentials: 'include' },
+                                  );
+                                  const json = await resp.json().catch(() => ({}));
+                                  if (!resp.ok) {
+                                    throw new Error(json?.message || 'Unable to upload payment slip');
+                                  }
+                                  setSlipResult(json);
+                                } catch (err) {
+                                  setSlipError(
+                                    err instanceof Error ? err.message : 'Unable to upload payment slip',
+                                  );
+                                } finally {
+                                  setSlipSubmitting(false);
+                                }
+                              }}
+                              className="space-y-3 rounded-xl border border-[var(--ev-border)] bg-[var(--ev-surface)] p-4 text-xs"
+                            >
+                              <div className="font-bold text-sm">Upload Payment Slip</div>
+                              {slipError && <ErrorBanner message={slipError} />}
+
+                              {receivingAccounts.length > 0 && (
+                                <div>
+                                  <label className="block font-medium mb-1">Paid to account</label>
+                                  <select
+                                    className="ev-input text-xs"
+                                    value={slipMethodId}
+                                    onChange={(e) => setSlipMethodId(e.target.value)}
+                                  >
+                                    {receivingAccounts.map((acc) => (
+                                      <option key={acc.id} value={acc.id}>
+                                        {acc.label} ({acc.type})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+
+                              <div>
+                                <label className="block font-medium mb-1">
+                                  Slip / Transaction Reference Number *
+                                </label>
+                                <input
+                                  required
+                                  className="ev-input text-xs"
+                                  placeholder="e.g. TXN-98451234"
+                                  value={slipRef}
+                                  onChange={(e) => setSlipRef(e.target.value)}
+                                />
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block font-medium mb-1">Payment Date *</label>
+                                  <input
+                                    required
+                                    type="date"
+                                    className="ev-input text-xs"
+                                    value={slipDate}
+                                    onChange={(e) => setSlipDate(e.target.value)}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block font-medium mb-1">
+                                    Amount Paid ({confirmation.pass.currency}) *
+                                  </label>
+                                  <input
+                                    required
+                                    type="number"
+                                    step="0.001"
+                                    min="0.001"
+                                    className="ev-input text-xs"
+                                    value={slipAmount}
+                                    onChange={(e) => setSlipAmount(e.target.value)}
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block font-medium mb-1">
+                                  Payment Slip File (JPG, PNG, or PDF, max 5 MB) *
+                                </label>
+                                <label className="inline-flex items-center gap-2 rounded-lg border border-[var(--ev-blue)] bg-[var(--ev-blue)]/10 px-3.5 py-2 text-xs font-semibold text-[var(--ev-blue)] cursor-pointer hover:bg-[var(--ev-blue)]/20">
+                                  <span>{slipFile ? `Selected: ${slipFile.name}` : 'Choose Payment Slip File'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                                    className="hidden"
+                                    onChange={(e) => setSlipFile(e.target.files?.[0] ?? null)}
+                                  />
+                                </label>
+                              </div>
+
+                              <label className="flex items-center gap-2 cursor-pointer text-[11px] text-[var(--ev-muted)]">
+                                <input
+                                  type="checkbox"
+                                  checked={slipWhatsappOptIn}
+                                  onChange={(e) => setSlipWhatsappOptIn(e.target.checked)}
+                                  className="h-4 w-4"
+                                />
+                                <span>Send my approved QR ticket &amp; updates on WhatsApp</span>
+                              </label>
+
+                              <button
+                                type="submit"
+                                disabled={slipSubmitting}
+                                className="ev-btn-cta w-full text-xs"
+                              >
+                                {slipSubmitting ? 'Uploading & Scanning Slip...' : 'Submit Payment Slip for Approval'}
+                              </button>
+                            </form>
                           )}
                         </div>
+                      ) : (
+                        <>
+                          {confirmation.pass.paymentMethod === 'CASH' && (
+                            <div className="rounded-xl border border-[#FF9A00]/60 bg-[#FFF3CD] text-[#664D03] dark:bg-[#FF9A00]/20 dark:text-[#FFE08A] p-3 text-xs space-y-1">
+                              <p className="font-bold">
+                                Cash due:{' '}
+                                {formatMoney(confirmation.pass.totalMinor, confirmation.pass.currency)}
+                              </p>
+                              {confirmation.pass.cashInstructions && (
+                                <p className="opacity-90">{confirmation.pass.cashInstructions}</p>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex flex-col items-center space-y-2 py-2">
+                            <div className="p-2.5 bg-white rounded-2xl border border-[var(--ev-border)]">
+                              <img
+                                src={confirmation.pass.qrDataUrl}
+                                alt={`QR Pass ${confirmation.pass.serial}`}
+                                className="w-48 h-48"
+                              />
+                            </div>
+                            <div className="flex gap-2">
+                              <StatusBadge status={confirmation.pass.ticketStatus} />
+                              <StatusBadge status={confirmation.pass.paymentStatus} />
+                            </div>
+                          </div>
+
+                          <p className="text-xs text-[var(--ev-muted)]">
+                            Your QR pass has been sent to{' '}
+                            {[confirmation.email, confirmation.mobile].filter(Boolean).join(' and ') ||
+                              'your account'}
+                            .
+                          </p>
+
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <a
+                              href={confirmation.pass.qrDataUrl}
+                              download={`evlentia-pass-${confirmation.pass.serial}.png`}
+                              className="ev-btn-primary text-xs flex-1"
+                            >
+                              Download QR PNG
+                            </a>
+                            <Link
+                              href={
+                                confirmation.pass.passToken
+                                  ? `/pass/${confirmation.reference}?t=${encodeURIComponent(confirmation.pass.passToken)}`
+                                  : `/pass/${confirmation.reference}`
+                              }
+                              className="ev-btn-secondary text-xs"
+                            >
+                              Open pass
+                            </Link>
+                          </div>
+                        </>
                       )}
-
-                      <div className="flex flex-col items-center space-y-2 py-2">
-                        <div className="p-2.5 bg-white rounded-2xl border border-[var(--ev-border)]">
-                          <img
-                            src={confirmation.pass.qrDataUrl}
-                            alt={`QR Pass ${confirmation.pass.serial}`}
-                            className="w-48 h-48"
-                          />
-                        </div>
-                        <div className="flex gap-2">
-                          <StatusBadge status={confirmation.pass.ticketStatus} />
-                          <StatusBadge status={confirmation.pass.paymentStatus} />
-                        </div>
-                      </div>
-
-                      <p className="text-xs text-[var(--ev-muted)]">
-                        Your QR pass has been sent to{' '}
-                        {[confirmation.email, confirmation.mobile].filter(Boolean).join(' and ') ||
-                          'your account'}
-                        .
-                      </p>
-
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <a
-                          href={confirmation.pass.qrDataUrl}
-                          download={`evlentia-pass-${confirmation.pass.serial}.png`}
-                          className="ev-btn-primary text-xs flex-1"
-                        >
-                          Download QR PNG
-                        </a>
-                        <Link
-                          href={
-                            confirmation.pass.passToken
-                              ? `/pass/${confirmation.reference}?t=${encodeURIComponent(confirmation.pass.passToken)}`
-                              : `/pass/${confirmation.reference}`
-                          }
-                          className="ev-btn-secondary text-xs"
-                        >
-                          Open pass
-                        </Link>
-                      </div>
                     </div>
                   ) : event.status && ['PUBLISHED', 'SALES_OPEN'].includes(event.status) ? (
                     <form onSubmit={handleRegister} className="space-y-4">
@@ -960,6 +1230,42 @@ export function EventPageClient({ slug }: { slug: string }) {
                                 <span className="text-xs text-[var(--ev-muted)]">
                                   Instant simulated confirmation — no real card is charged.
                                 </span>
+                              </span>
+                            </label>
+                          )}
+                          {event.paymentSettings?.allowBankTransfer !== false && (
+                            <label
+                              className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer text-sm ${
+                                paymentMethod === 'BANK_TRANSFER'
+                                  ? 'border-[var(--ev-blue)] bg-[var(--ev-blue)]/5'
+                                  : 'border-[var(--ev-border)]'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name="pay-method"
+                                checked={paymentMethod === 'BANK_TRANSFER'}
+                                onChange={() => setPaymentMethod('BANK_TRANSFER')}
+                                className="mt-1"
+                              />
+                              <span className="min-w-0">
+                                <span className="font-semibold block">
+                                  Bank / Wallet Transfer (Upload Payment Slip)
+                                </span>
+                                <span className="text-xs text-[var(--ev-muted)] block">
+                                  Transfer directly to the organizer&apos;s account and upload your slip. Tickets are issued once the organizer approves your payment.
+                                </span>
+                                {paymentMethod === 'BANK_TRANSFER' && receivingAccounts.length > 0 && (
+                                  <span className="mt-2 block rounded-lg border border-[var(--ev-border)] bg-[var(--ev-surface)] p-2 text-[11px] space-y-1">
+                                    {receivingAccounts.map((acc) => (
+                                      <span key={acc.id} className="block">
+                                        <strong>{acc.label}</strong>
+                                        {acc.bankName ? ` · ${acc.bankName}` : ''}
+                                        {acc.iban ? ` · IBAN: ${acc.iban}` : acc.accountNumber ? ` · Acct: ${acc.accountNumber}` : acc.walletId ? ` · ID: ${acc.walletId}` : ''}
+                                      </span>
+                                    ))}
+                                  </span>
+                                )}
                               </span>
                             </label>
                           )}
@@ -1201,11 +1507,13 @@ export function EventPageClient({ slug }: { slug: string }) {
                         className="ev-btn-cta w-full"
                       >
                         {submitting
-                          ? 'Issuing QR pass...'
+                          ? 'Processing booking...'
                           : totalMinor > 0
                             ? paymentMethod === 'CASH'
                               ? `Reserve & pay cash (${formatMoney(totalMinor, event.currency ?? 'USD')})`
-                              : `Pay ${formatMoney(totalMinor, event.currency ?? 'USD')} & get QR pass`
+                              : paymentMethod === 'BANK_TRANSFER'
+                                ? `Reserve & upload payment slip (${formatMoney(totalMinor, event.currency ?? 'USD')})`
+                                : `Pay ${formatMoney(totalMinor, event.currency ?? 'USD')} & get QR pass`
                             : 'Complete registration & get QR pass'}
                       </button>
                     </form>

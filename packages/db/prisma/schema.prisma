@@ -47,7 +47,9 @@ enum MembershipRole {
   OWNER
   ADMIN
   MANAGER
+  FINANCE
   PROMOTER
+  GATE_STAFF
 }
 
 enum EventStaffRole {
@@ -122,6 +124,7 @@ enum ReportStatus {
 enum SessionAudience {
   WEB
   ADMIN
+  MOBILE
 }
 
 // ───────────────────────────── Identity ─────────────────────────────
@@ -1698,4 +1701,215 @@ model CreditPurchase {
 
   @@index([organizationId, paymentStatus])
   @@index([createdAt])
+}
+
+// ───────────── v1.4 Section 11C: Transfer with Payment Slip & AI Verification ─────────────
+
+/// Organizer bank, IBAN, wallet, or BenefitPay receiving accounts
+model OrganizerPaymentMethod {
+  id                String   @id @default(uuid())
+  organizationId    String
+  type              String // BANK | WALLET | BENEFITPAY | OTHER
+  displayName       String
+  accountName       String
+  accountIdentifier String
+  bankName          String?
+  currency          String
+  instructions      String?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  proofs PaymentProof[]
+
+  @@index([organizationId, isActive])
+}
+
+/// Buyer or organizer payment slip submission awaiting AI check + authorized approval
+model PaymentProof {
+  id                  String    @id @default(uuid())
+  organizationId      String
+  purpose             String    @default("ORDER") // ORDER | CREDIT_PACK
+  orderId             String?
+  creditPurchaseId    String?
+  paymentMethodId     String?
+  enteredReference    String
+  normalizedReference String
+  enteredDate         DateTime
+  enteredAmountMinor  Int
+  expectedAmountMinor Int
+  currency            String
+  fileKey             String
+  fileMime            String
+  fileSha256          String
+  activeReference     String?
+  activeFileHash      String?
+  activeTargetId      String?
+  status              String    @default("SUBMITTED") // SUBMITTED | SCANNING | PENDING_REVIEW | NEEDS_INFO | APPROVED | REJECTED | EXPIRED | CANCELLED
+  matchResult         String    @default("PENDING") // PENDING | MATCH | PARTIAL | MISMATCH | UNREADABLE
+  reviewDueAt         DateTime?
+  reviewedBy          String?
+  reviewedAt          DateTime?
+  reviewNote          String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  paymentMethod  OrganizerPaymentMethod? @relation(fields: [paymentMethodId], references: [id])
+  extractionLogs AiExtractionLog[]
+  checks         PaymentProofCheck[]
+  events         PaymentProofEvent[]
+
+  @@unique([paymentMethodId, activeReference])
+  @@unique([organizationId, activeFileHash])
+  @@unique([activeTargetId])
+  @@index([organizationId, status, createdAt])
+  @@index([orderId])
+  @@index([creditPurchaseId])
+}
+
+/// Admin-configured free-tier or self-hosted AI models for slip scanning (Section 11C)
+model AiModelConfig {
+  id                String   @id @default(uuid())
+  provider          String // GEMINI_FREE | GROQ_FREE | OPENROUTER_FREE | OLLAMA_LOCAL | OCR_FALLBACK
+  modelId           String?
+  baseUrl           String?
+  apiKeyEncrypted   String?
+  priority          Int      @default(100)
+  isEnabled         Boolean  @default(false)
+  isFreeTier        Boolean  @default(true)
+  isLocal           Boolean  @default(false)
+  dailyRequestLimit Int?
+  timeoutMs         Int      @default(20000)
+  allowPersonalData Boolean  @default(false)
+  updatedBy         String?
+  updatedAt         DateTime @updatedAt
+
+  extractionLogs AiExtractionLog[]
+
+  @@index([isEnabled, priority])
+}
+
+/// Audit log of AI slip extraction attempts & confidence scores
+model AiExtractionLog {
+  id             String   @id @default(uuid())
+  paymentProofId String
+  modelConfigId  String
+  status         String // SUCCESS | ERROR | TIMEOUT | SKIPPED
+  extracted      Json?
+  confidence     Json?
+  latencyMs      Int?
+  errorCode      String?
+  createdAt      DateTime @default(now())
+
+  paymentProof PaymentProof  @relation(fields: [paymentProofId], references: [id], onDelete: Cascade)
+  modelConfig  AiModelConfig @relation(fields: [modelConfigId], references: [id])
+
+  @@index([paymentProofId])
+  @@index([modelConfigId, createdAt])
+}
+
+/// Field-by-field validation check comparing expected, buyer-entered, and AI-extracted values
+model PaymentProofCheck {
+  id             String   @id @default(uuid())
+  paymentProofId String
+  field          String // documentNumber | paymentDate | amount | currency | receiver | transactionStatus
+  expectedValue  String?
+  enteredValue   String?
+  extractedValue String?
+  result         String // PASS | FAIL | NOT_FOUND
+  createdAt      DateTime @default(now())
+
+  paymentProof PaymentProof @relation(fields: [paymentProofId], references: [id], onDelete: Cascade)
+
+  @@index([paymentProofId])
+}
+
+/// Immutable status transition history for each payment proof
+model PaymentProofEvent {
+  id             String   @id @default(uuid())
+  paymentProofId String
+  fromStatus     String?
+  toStatus       String
+  actorId        String?
+  note           String?
+  createdAt      DateTime @default(now())
+
+  paymentProof PaymentProof @relation(fields: [paymentProofId], references: [id], onDelete: Cascade)
+
+  @@index([paymentProofId, createdAt])
+}
+
+// ───────────── v1.4 Section 11D: WhatsApp Integration (SANDBOX, OPENWA, CLOUD_API) ─────────────
+
+model WhatsAppConsent {
+  id        String    @id @default(uuid())
+  phoneE164 String
+  orderId   String?
+  optedIn   Boolean
+  source    String
+  consentAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  @@index([phoneE164])
+}
+
+model WhatsAppProviderConfig {
+  id                     String   @id @default(uuid())
+  provider               String // SANDBOX | OPENWA | CLOUD_API
+  environment            String   @default("TEST") // TEST | PRODUCTION (OPENWA restricted to TEST)
+  baseUrl                String?
+  sessionId              String?
+  phoneNumberId          String?
+  businessAccountId      String?
+  apiKeyEncrypted        String?
+  webhookSecretEncrypted String?
+  isActive               Boolean  @default(false)
+  activeSlot             String?  @unique
+  updatedBy              String?
+  updatedAt              DateTime @updatedAt
+
+  messages      WhatsAppMessage[]
+  webhookEvents WhatsAppWebhookEvent[]
+}
+
+model WhatsAppMessage {
+  id                String    @id @default(uuid())
+  providerConfigId  String
+  orderId           String?
+  phoneE164         String
+  templateKey       String
+  idempotencyKey    String    @unique
+  providerMessageId String?
+  status            String    @default("QUEUED") // QUEUED | SENT | DELIVERED | READ | FAILED | UNKNOWN
+  errorCode         String?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  createdAt         DateTime  @default(now())
+
+  providerConfig WhatsAppProviderConfig @relation(fields: [providerConfigId], references: [id])
+
+  @@index([orderId])
+  @@index([providerMessageId])
+  @@index([status, createdAt])
+}
+
+model WhatsAppWebhookEvent {
+  id               String    @id @default(uuid())
+  providerConfigId String
+  deliveryKey      String
+  eventType        String
+  payload          Json
+  processedAt      DateTime?
+  createdAt        DateTime  @default(now())
+
+  providerConfig WhatsAppProviderConfig @relation(fields: [providerConfigId], references: [id])
+
+  @@unique([providerConfigId, deliveryKey])
+}
+
+model WhatsAppTestRecipient {
+  phoneE164 String   @id
+  label     String?
+  addedBy   String?
+  createdAt DateTime @default(now())
 }

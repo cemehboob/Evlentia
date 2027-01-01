@@ -171,11 +171,12 @@ export type RegistrationSettings = z.infer<typeof registrationSettingsSchema>;
 export const paymentSettingsSchema = z.object({
   allowCash: z.boolean().default(true),
   allowOnline: z.boolean().default(true),
+  allowBankTransfer: z.boolean().default(true),
   cashInstructions: z.string().trim().max(500).optional().nullable(),
 });
 export type PaymentSettings = z.infer<typeof paymentSettingsSchema>;
 
-export const PAYMENT_METHODS = ['FREE', 'CASH', 'ONLINE_SANDBOX'] as const;
+export const PAYMENT_METHODS = ['FREE', 'CASH', 'ONLINE_SANDBOX', 'BANK_TRANSFER'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const TICKET_AUDIENCES = [

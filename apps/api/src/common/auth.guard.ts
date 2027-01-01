@@ -16,7 +16,7 @@ import { AccessTokenPayload, verifyToken } from './crypto';
 export interface AuthContext {
   user: User;
   sessionId: string;
-  audience: 'WEB' | 'ADMIN';
+  audience: 'WEB' | 'ADMIN' | 'MOBILE';
   mfaVerified: boolean;
 }
 

@@ -17,7 +17,7 @@ CREATE TYPE "VerificationStatus" AS ENUM ('UNVERIFIED', 'PENDING', 'VERIFIED', '
 CREATE TYPE "PayoutMode" AS ENUM ('ORGANIZER_GATEWAY', 'PLATFORM_COLLECTION');
 
 -- CreateEnum
-CREATE TYPE "MembershipRole" AS ENUM ('OWNER', 'ADMIN', 'MANAGER', 'PROMOTER');
+CREATE TYPE "MembershipRole" AS ENUM ('OWNER', 'ADMIN', 'MANAGER', 'FINANCE', 'PROMOTER', 'GATE_STAFF');
 
 -- CreateEnum
 CREATE TYPE "EventStaffRole" AS ENUM ('MANAGER', 'GATE');
@@ -47,7 +47,7 @@ CREATE TYPE "CodePurpose" AS ENUM ('EMAIL_VERIFY', 'MOBILE_VERIFY', 'PASSWORD_RE
 CREATE TYPE "ReportStatus" AS ENUM ('OPEN', 'RESOLVED', 'DISMISSED');
 
 -- CreateEnum
-CREATE TYPE "SessionAudience" AS ENUM ('WEB', 'ADMIN');
+CREATE TYPE "SessionAudience" AS ENUM ('WEB', 'ADMIN', 'MOBILE');
 
 -- CreateEnum
 CREATE TYPE "BrandAssetVariant" AS ENUM ('LIGHT', 'DARK', 'SQUARE');
@@ -1346,6 +1346,191 @@ CREATE TABLE "CreditPurchase" (
     CONSTRAINT "CreditPurchase_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "OrganizerPaymentMethod" (
+    "id" TEXT NOT NULL,
+    "organizationId" TEXT NOT NULL,
+    "type" TEXT NOT NULL,
+    "displayName" TEXT NOT NULL,
+    "accountName" TEXT NOT NULL,
+    "accountIdentifier" TEXT NOT NULL,
+    "bankName" TEXT,
+    "currency" TEXT NOT NULL,
+    "instructions" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "OrganizerPaymentMethod_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "PaymentProof" (
+    "id" TEXT NOT NULL,
+    "organizationId" TEXT NOT NULL,
+    "purpose" TEXT NOT NULL DEFAULT 'ORDER',
+    "orderId" TEXT,
+    "creditPurchaseId" TEXT,
+    "paymentMethodId" TEXT,
+    "enteredReference" TEXT NOT NULL,
+    "normalizedReference" TEXT NOT NULL,
+    "enteredDate" TIMESTAMP(3) NOT NULL,
+    "enteredAmountMinor" INTEGER NOT NULL,
+    "expectedAmountMinor" INTEGER NOT NULL,
+    "currency" TEXT NOT NULL,
+    "fileKey" TEXT NOT NULL,
+    "fileMime" TEXT NOT NULL,
+    "fileSha256" TEXT NOT NULL,
+    "activeReference" TEXT,
+    "activeFileHash" TEXT,
+    "activeTargetId" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'SUBMITTED',
+    "matchResult" TEXT NOT NULL DEFAULT 'PENDING',
+    "reviewDueAt" TIMESTAMP(3),
+    "reviewedBy" TEXT,
+    "reviewedAt" TIMESTAMP(3),
+    "reviewNote" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "PaymentProof_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AiModelConfig" (
+    "id" TEXT NOT NULL,
+    "provider" TEXT NOT NULL,
+    "modelId" TEXT,
+    "baseUrl" TEXT,
+    "apiKeyEncrypted" TEXT,
+    "priority" INTEGER NOT NULL DEFAULT 100,
+    "isEnabled" BOOLEAN NOT NULL DEFAULT false,
+    "isFreeTier" BOOLEAN NOT NULL DEFAULT true,
+    "isLocal" BOOLEAN NOT NULL DEFAULT false,
+    "dailyRequestLimit" INTEGER,
+    "timeoutMs" INTEGER NOT NULL DEFAULT 20000,
+    "allowPersonalData" BOOLEAN NOT NULL DEFAULT false,
+    "updatedBy" TEXT,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "AiModelConfig_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "AiExtractionLog" (
+    "id" TEXT NOT NULL,
+    "paymentProofId" TEXT NOT NULL,
+    "modelConfigId" TEXT NOT NULL,
+    "status" TEXT NOT NULL,
+    "extracted" JSONB,
+    "confidence" JSONB,
+    "latencyMs" INTEGER,
+    "errorCode" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "AiExtractionLog_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "PaymentProofCheck" (
+    "id" TEXT NOT NULL,
+    "paymentProofId" TEXT NOT NULL,
+    "field" TEXT NOT NULL,
+    "expectedValue" TEXT,
+    "enteredValue" TEXT,
+    "extractedValue" TEXT,
+    "result" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "PaymentProofCheck_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "PaymentProofEvent" (
+    "id" TEXT NOT NULL,
+    "paymentProofId" TEXT NOT NULL,
+    "fromStatus" TEXT,
+    "toStatus" TEXT NOT NULL,
+    "actorId" TEXT,
+    "note" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "PaymentProofEvent_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "WhatsAppConsent" (
+    "id" TEXT NOT NULL,
+    "phoneE164" TEXT NOT NULL,
+    "orderId" TEXT,
+    "optedIn" BOOLEAN NOT NULL,
+    "source" TEXT NOT NULL,
+    "consentAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "revokedAt" TIMESTAMP(3),
+
+    CONSTRAINT "WhatsAppConsent_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "WhatsAppProviderConfig" (
+    "id" TEXT NOT NULL,
+    "provider" TEXT NOT NULL,
+    "environment" TEXT NOT NULL DEFAULT 'TEST',
+    "baseUrl" TEXT,
+    "sessionId" TEXT,
+    "phoneNumberId" TEXT,
+    "businessAccountId" TEXT,
+    "apiKeyEncrypted" TEXT,
+    "webhookSecretEncrypted" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT false,
+    "activeSlot" TEXT,
+    "updatedBy" TEXT,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "WhatsAppProviderConfig_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "WhatsAppMessage" (
+    "id" TEXT NOT NULL,
+    "providerConfigId" TEXT NOT NULL,
+    "orderId" TEXT,
+    "phoneE164" TEXT NOT NULL,
+    "templateKey" TEXT NOT NULL,
+    "idempotencyKey" TEXT NOT NULL,
+    "providerMessageId" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'QUEUED',
+    "errorCode" TEXT,
+    "sentAt" TIMESTAMP(3),
+    "deliveredAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "WhatsAppMessage_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "WhatsAppWebhookEvent" (
+    "id" TEXT NOT NULL,
+    "providerConfigId" TEXT NOT NULL,
+    "deliveryKey" TEXT NOT NULL,
+    "eventType" TEXT NOT NULL,
+    "payload" JSONB NOT NULL,
+    "processedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "WhatsAppWebhookEvent_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "WhatsAppTestRecipient" (
+    "phoneE164" TEXT NOT NULL,
+    "label" TEXT,
+    "addedBy" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "WhatsAppTestRecipient_pkey" PRIMARY KEY ("phoneE164")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "Organization_slug_key" ON "Organization"("slug");
 
@@ -1814,6 +1999,63 @@ CREATE INDEX "CreditPurchase_organizationId_paymentStatus_idx" ON "CreditPurchas
 -- CreateIndex
 CREATE INDEX "CreditPurchase_createdAt_idx" ON "CreditPurchase"("createdAt");
 
+-- CreateIndex
+CREATE INDEX "OrganizerPaymentMethod_organizationId_isActive_idx" ON "OrganizerPaymentMethod"("organizationId", "isActive");
+
+-- CreateIndex
+CREATE INDEX "PaymentProof_organizationId_status_createdAt_idx" ON "PaymentProof"("organizationId", "status", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "PaymentProof_orderId_idx" ON "PaymentProof"("orderId");
+
+-- CreateIndex
+CREATE INDEX "PaymentProof_creditPurchaseId_idx" ON "PaymentProof"("creditPurchaseId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PaymentProof_paymentMethodId_activeReference_key" ON "PaymentProof"("paymentMethodId", "activeReference");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PaymentProof_organizationId_activeFileHash_key" ON "PaymentProof"("organizationId", "activeFileHash");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PaymentProof_activeTargetId_key" ON "PaymentProof"("activeTargetId");
+
+-- CreateIndex
+CREATE INDEX "AiModelConfig_isEnabled_priority_idx" ON "AiModelConfig"("isEnabled", "priority");
+
+-- CreateIndex
+CREATE INDEX "AiExtractionLog_paymentProofId_idx" ON "AiExtractionLog"("paymentProofId");
+
+-- CreateIndex
+CREATE INDEX "AiExtractionLog_modelConfigId_createdAt_idx" ON "AiExtractionLog"("modelConfigId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "PaymentProofCheck_paymentProofId_idx" ON "PaymentProofCheck"("paymentProofId");
+
+-- CreateIndex
+CREATE INDEX "PaymentProofEvent_paymentProofId_createdAt_idx" ON "PaymentProofEvent"("paymentProofId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "WhatsAppConsent_phoneE164_idx" ON "WhatsAppConsent"("phoneE164");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "WhatsAppProviderConfig_activeSlot_key" ON "WhatsAppProviderConfig"("activeSlot");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "WhatsAppMessage_idempotencyKey_key" ON "WhatsAppMessage"("idempotencyKey");
+
+-- CreateIndex
+CREATE INDEX "WhatsAppMessage_orderId_idx" ON "WhatsAppMessage"("orderId");
+
+-- CreateIndex
+CREATE INDEX "WhatsAppMessage_providerMessageId_idx" ON "WhatsAppMessage"("providerMessageId");
+
+-- CreateIndex
+CREATE INDEX "WhatsAppMessage_status_createdAt_idx" ON "WhatsAppMessage"("status", "createdAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "WhatsAppWebhookEvent_providerConfigId_deliveryKey_key" ON "WhatsAppWebhookEvent"("providerConfigId", "deliveryKey");
+
 -- AddForeignKey
 ALTER TABLE "Session" ADD CONSTRAINT "Session_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -2026,4 +2268,25 @@ ALTER TABLE "CreditGrant" ADD CONSTRAINT "CreditGrant_walletId_fkey" FOREIGN KEY
 
 -- AddForeignKey
 ALTER TABLE "CreditTransaction" ADD CONSTRAINT "CreditTransaction_walletId_fkey" FOREIGN KEY ("walletId") REFERENCES "CreditWallet"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PaymentProof" ADD CONSTRAINT "PaymentProof_paymentMethodId_fkey" FOREIGN KEY ("paymentMethodId") REFERENCES "OrganizerPaymentMethod"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AiExtractionLog" ADD CONSTRAINT "AiExtractionLog_paymentProofId_fkey" FOREIGN KEY ("paymentProofId") REFERENCES "PaymentProof"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "AiExtractionLog" ADD CONSTRAINT "AiExtractionLog_modelConfigId_fkey" FOREIGN KEY ("modelConfigId") REFERENCES "AiModelConfig"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PaymentProofCheck" ADD CONSTRAINT "PaymentProofCheck_paymentProofId_fkey" FOREIGN KEY ("paymentProofId") REFERENCES "PaymentProof"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PaymentProofEvent" ADD CONSTRAINT "PaymentProofEvent_paymentProofId_fkey" FOREIGN KEY ("paymentProofId") REFERENCES "PaymentProof"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "WhatsAppMessage" ADD CONSTRAINT "WhatsAppMessage_providerConfigId_fkey" FOREIGN KEY ("providerConfigId") REFERENCES "WhatsAppProviderConfig"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "WhatsAppWebhookEvent" ADD CONSTRAINT "WhatsAppWebhookEvent_providerConfigId_fkey" FOREIGN KEY ("providerConfigId") REFERENCES "WhatsAppProviderConfig"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 

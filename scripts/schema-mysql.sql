@@ -58,7 +58,7 @@ CREATE TABLE `User` (
 CREATE TABLE `Session` (
     `id` VARCHAR(191) NOT NULL,
     `userId` VARCHAR(191) NOT NULL,
-    `audience` ENUM('WEB', 'ADMIN') NOT NULL DEFAULT 'WEB',
+    `audience` ENUM('WEB', 'ADMIN', 'MOBILE') NOT NULL DEFAULT 'WEB',
     `refreshTokenHash` VARCHAR(191) NOT NULL,
     `previousHash` VARCHAR(191) NULL,
     `userAgent` VARCHAR(191) NULL,
@@ -95,7 +95,7 @@ CREATE TABLE `Membership` (
     `id` VARCHAR(191) NOT NULL,
     `organizationId` VARCHAR(191) NOT NULL,
     `userId` VARCHAR(191) NOT NULL,
-    `role` ENUM('OWNER', 'ADMIN', 'MANAGER', 'PROMOTER') NOT NULL,
+    `role` ENUM('OWNER', 'ADMIN', 'MANAGER', 'FINANCE', 'PROMOTER', 'GATE_STAFF') NOT NULL,
     `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 
     INDEX `Membership_userId_idx`(`userId`),
@@ -1406,6 +1406,210 @@ CREATE TABLE `CreditPurchase` (
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+-- CreateTable
+CREATE TABLE `OrganizerPaymentMethod` (
+    `id` VARCHAR(191) NOT NULL,
+    `organizationId` VARCHAR(191) NOT NULL,
+    `type` VARCHAR(191) NOT NULL,
+    `displayName` VARCHAR(191) NOT NULL,
+    `accountName` VARCHAR(191) NOT NULL,
+    `accountIdentifier` VARCHAR(191) NOT NULL,
+    `bankName` VARCHAR(191) NULL,
+    `currency` VARCHAR(191) NOT NULL,
+    `instructions` VARCHAR(191) NULL,
+    `isActive` BOOLEAN NOT NULL DEFAULT true,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updatedAt` DATETIME(3) NOT NULL,
+
+    INDEX `OrganizerPaymentMethod_organizationId_isActive_idx`(`organizationId`, `isActive`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `PaymentProof` (
+    `id` VARCHAR(191) NOT NULL,
+    `organizationId` VARCHAR(191) NOT NULL,
+    `purpose` VARCHAR(191) NOT NULL DEFAULT 'ORDER',
+    `orderId` VARCHAR(191) NULL,
+    `creditPurchaseId` VARCHAR(191) NULL,
+    `paymentMethodId` VARCHAR(191) NULL,
+    `enteredReference` VARCHAR(191) NOT NULL,
+    `normalizedReference` VARCHAR(191) NOT NULL,
+    `enteredDate` DATETIME(3) NOT NULL,
+    `enteredAmountMinor` INTEGER NOT NULL,
+    `expectedAmountMinor` INTEGER NOT NULL,
+    `currency` VARCHAR(191) NOT NULL,
+    `fileKey` VARCHAR(191) NOT NULL,
+    `fileMime` VARCHAR(191) NOT NULL,
+    `fileSha256` VARCHAR(191) NOT NULL,
+    `activeReference` VARCHAR(191) NULL,
+    `activeFileHash` VARCHAR(191) NULL,
+    `activeTargetId` VARCHAR(191) NULL,
+    `status` VARCHAR(191) NOT NULL DEFAULT 'SUBMITTED',
+    `matchResult` VARCHAR(191) NOT NULL DEFAULT 'PENDING',
+    `reviewDueAt` DATETIME(3) NULL,
+    `reviewedBy` VARCHAR(191) NULL,
+    `reviewedAt` DATETIME(3) NULL,
+    `reviewNote` VARCHAR(191) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updatedAt` DATETIME(3) NOT NULL,
+
+    INDEX `PaymentProof_organizationId_status_createdAt_idx`(`organizationId`, `status`, `createdAt`),
+    INDEX `PaymentProof_orderId_idx`(`orderId`),
+    INDEX `PaymentProof_creditPurchaseId_idx`(`creditPurchaseId`),
+    UNIQUE INDEX `PaymentProof_paymentMethodId_activeReference_key`(`paymentMethodId`, `activeReference`),
+    UNIQUE INDEX `PaymentProof_organizationId_activeFileHash_key`(`organizationId`, `activeFileHash`),
+    UNIQUE INDEX `PaymentProof_activeTargetId_key`(`activeTargetId`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `AiModelConfig` (
+    `id` VARCHAR(191) NOT NULL,
+    `provider` VARCHAR(191) NOT NULL,
+    `modelId` VARCHAR(191) NULL,
+    `baseUrl` VARCHAR(191) NULL,
+    `apiKeyEncrypted` VARCHAR(191) NULL,
+    `priority` INTEGER NOT NULL DEFAULT 100,
+    `isEnabled` BOOLEAN NOT NULL DEFAULT false,
+    `isFreeTier` BOOLEAN NOT NULL DEFAULT true,
+    `isLocal` BOOLEAN NOT NULL DEFAULT false,
+    `dailyRequestLimit` INTEGER NULL,
+    `timeoutMs` INTEGER NOT NULL DEFAULT 20000,
+    `allowPersonalData` BOOLEAN NOT NULL DEFAULT false,
+    `updatedBy` VARCHAR(191) NULL,
+    `updatedAt` DATETIME(3) NOT NULL,
+
+    INDEX `AiModelConfig_isEnabled_priority_idx`(`isEnabled`, `priority`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `AiExtractionLog` (
+    `id` VARCHAR(191) NOT NULL,
+    `paymentProofId` VARCHAR(191) NOT NULL,
+    `modelConfigId` VARCHAR(191) NOT NULL,
+    `status` VARCHAR(191) NOT NULL,
+    `extracted` JSON NULL,
+    `confidence` JSON NULL,
+    `latencyMs` INTEGER NULL,
+    `errorCode` VARCHAR(191) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `AiExtractionLog_paymentProofId_idx`(`paymentProofId`),
+    INDEX `AiExtractionLog_modelConfigId_createdAt_idx`(`modelConfigId`, `createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `PaymentProofCheck` (
+    `id` VARCHAR(191) NOT NULL,
+    `paymentProofId` VARCHAR(191) NOT NULL,
+    `field` VARCHAR(191) NOT NULL,
+    `expectedValue` VARCHAR(191) NULL,
+    `enteredValue` VARCHAR(191) NULL,
+    `extractedValue` VARCHAR(191) NULL,
+    `result` VARCHAR(191) NOT NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `PaymentProofCheck_paymentProofId_idx`(`paymentProofId`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `PaymentProofEvent` (
+    `id` VARCHAR(191) NOT NULL,
+    `paymentProofId` VARCHAR(191) NOT NULL,
+    `fromStatus` VARCHAR(191) NULL,
+    `toStatus` VARCHAR(191) NOT NULL,
+    `actorId` VARCHAR(191) NULL,
+    `note` VARCHAR(191) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `PaymentProofEvent_paymentProofId_createdAt_idx`(`paymentProofId`, `createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `WhatsAppConsent` (
+    `id` VARCHAR(191) NOT NULL,
+    `phoneE164` VARCHAR(191) NOT NULL,
+    `orderId` VARCHAR(191) NULL,
+    `optedIn` BOOLEAN NOT NULL,
+    `source` VARCHAR(191) NOT NULL,
+    `consentAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `revokedAt` DATETIME(3) NULL,
+
+    INDEX `WhatsAppConsent_phoneE164_idx`(`phoneE164`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `WhatsAppProviderConfig` (
+    `id` VARCHAR(191) NOT NULL,
+    `provider` VARCHAR(191) NOT NULL,
+    `environment` VARCHAR(191) NOT NULL DEFAULT 'TEST',
+    `baseUrl` VARCHAR(191) NULL,
+    `sessionId` VARCHAR(191) NULL,
+    `phoneNumberId` VARCHAR(191) NULL,
+    `businessAccountId` VARCHAR(191) NULL,
+    `apiKeyEncrypted` VARCHAR(191) NULL,
+    `webhookSecretEncrypted` VARCHAR(191) NULL,
+    `isActive` BOOLEAN NOT NULL DEFAULT false,
+    `activeSlot` VARCHAR(191) NULL,
+    `updatedBy` VARCHAR(191) NULL,
+    `updatedAt` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `WhatsAppProviderConfig_activeSlot_key`(`activeSlot`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `WhatsAppMessage` (
+    `id` VARCHAR(191) NOT NULL,
+    `providerConfigId` VARCHAR(191) NOT NULL,
+    `orderId` VARCHAR(191) NULL,
+    `phoneE164` VARCHAR(191) NOT NULL,
+    `templateKey` VARCHAR(191) NOT NULL,
+    `idempotencyKey` VARCHAR(191) NOT NULL,
+    `providerMessageId` VARCHAR(191) NULL,
+    `status` VARCHAR(191) NOT NULL DEFAULT 'QUEUED',
+    `errorCode` VARCHAR(191) NULL,
+    `sentAt` DATETIME(3) NULL,
+    `deliveredAt` DATETIME(3) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    UNIQUE INDEX `WhatsAppMessage_idempotencyKey_key`(`idempotencyKey`),
+    INDEX `WhatsAppMessage_orderId_idx`(`orderId`),
+    INDEX `WhatsAppMessage_providerMessageId_idx`(`providerMessageId`),
+    INDEX `WhatsAppMessage_status_createdAt_idx`(`status`, `createdAt`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `WhatsAppWebhookEvent` (
+    `id` VARCHAR(191) NOT NULL,
+    `providerConfigId` VARCHAR(191) NOT NULL,
+    `deliveryKey` VARCHAR(191) NOT NULL,
+    `eventType` VARCHAR(191) NOT NULL,
+    `payload` JSON NOT NULL,
+    `processedAt` DATETIME(3) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    UNIQUE INDEX `WhatsAppWebhookEvent_providerConfigId_deliveryKey_key`(`providerConfigId`, `deliveryKey`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `WhatsAppTestRecipient` (
+    `phoneE164` VARCHAR(191) NOT NULL,
+    `label` VARCHAR(191) NULL,
+    `addedBy` VARCHAR(191) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    PRIMARY KEY (`phoneE164`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
 -- AddForeignKey
 ALTER TABLE `Session` ADD CONSTRAINT `Session_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `User`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -1618,4 +1822,25 @@ ALTER TABLE `CreditGrant` ADD CONSTRAINT `CreditGrant_walletId_fkey` FOREIGN KEY
 
 -- AddForeignKey
 ALTER TABLE `CreditTransaction` ADD CONSTRAINT `CreditTransaction_walletId_fkey` FOREIGN KEY (`walletId`) REFERENCES `CreditWallet`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `PaymentProof` ADD CONSTRAINT `PaymentProof_paymentMethodId_fkey` FOREIGN KEY (`paymentMethodId`) REFERENCES `OrganizerPaymentMethod`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `AiExtractionLog` ADD CONSTRAINT `AiExtractionLog_paymentProofId_fkey` FOREIGN KEY (`paymentProofId`) REFERENCES `PaymentProof`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `AiExtractionLog` ADD CONSTRAINT `AiExtractionLog_modelConfigId_fkey` FOREIGN KEY (`modelConfigId`) REFERENCES `AiModelConfig`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `PaymentProofCheck` ADD CONSTRAINT `PaymentProofCheck_paymentProofId_fkey` FOREIGN KEY (`paymentProofId`) REFERENCES `PaymentProof`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `PaymentProofEvent` ADD CONSTRAINT `PaymentProofEvent_paymentProofId_fkey` FOREIGN KEY (`paymentProofId`) REFERENCES `PaymentProof`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `WhatsAppMessage` ADD CONSTRAINT `WhatsAppMessage_providerConfigId_fkey` FOREIGN KEY (`providerConfigId`) REFERENCES `WhatsAppProviderConfig`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `WhatsAppWebhookEvent` ADD CONSTRAINT `WhatsAppWebhookEvent_providerConfigId_fkey` FOREIGN KEY (`providerConfigId`) REFERENCES `WhatsAppProviderConfig`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 
