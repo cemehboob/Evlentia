@@ -467,9 +467,9 @@ export default function AdminPortalPage() {
         }`}
       >
         <div className="space-y-6">
-          <div className="flex items-center gap-2 min-w-0">
-            <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-8 w-auto bg-white rounded px-1.5 py-0.5 shrink-0" />
-            <span className="text-xs font-bold text-[#FF9A00] leading-tight break-words" title={adminIdentityLabel}>
+          <div className="flex flex-col items-start gap-2 min-w-0">
+            <img src="/EvlentiaLogo.png" alt="Evlentia" className="h-9 w-auto bg-white rounded px-2 py-1 shrink-0" />
+            <span className="text-xs font-bold text-[#FF9A00] leading-snug break-words w-full" title={adminIdentityLabel}>
               {adminIdentityLabel}
             </span>
           </div>
