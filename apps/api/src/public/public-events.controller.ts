@@ -34,10 +34,12 @@ export class PublicEventsController {
   explore(
     @Query('category') category: string | undefined,
     @Query('country') country: string | undefined,
+    @Query('date') date: string | undefined,
+    @Query('sort') sort: string | undefined,
     @Query(new ZodValidationPipe(paginationSchema))
     pg: { page: number; pageSize: number; q?: string },
   ) {
-    return this.pub.explore({ ...pg, category, country });
+    return this.pub.explore({ ...pg, category, country, date, sort });
   }
 
   @Get('announcements')

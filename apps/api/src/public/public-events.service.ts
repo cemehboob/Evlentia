@@ -71,7 +71,10 @@ export class PublicEventsService {
     q?: string;
     category?: string;
     country?: string;
+    date?: string;
+    sort?: string;
   }) {
+    const now = new Date();
     const where: Record<string, unknown> = {
       visibility: 'PUBLIC',
       moderationStatus: 'OK',
@@ -80,6 +83,19 @@ export class PublicEventsService {
     };
     if (params.category) where.category = params.category;
     if (params.country) where.country = params.country.toUpperCase();
+    if (params.sort === 'family' && !params.category) {
+      where.category = { in: ['COMMUNITY', 'EXHIBITION', 'EDUCATION', 'SPORTS', 'OTHER'] };
+    }
+    if (params.sort === 'ongoing') {
+      where.startsAt = { lte: now };
+      where.endsAt = { gte: now };
+    } else if (params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date)) {
+      const dayStart = new Date(`${params.date}T00:00:00.000Z`);
+      const dayEnd = new Date(`${params.date}T23:59:59.999Z`);
+      // Include upcoming events starting on that date OR multi-day ongoing events covering that date
+      where.startsAt = { lte: dayEnd };
+      where.endsAt = { gte: dayStart };
+    }
     if (params.q) {
       where.OR = [
         { title: containsInsensitive(params.q, env.dbProvider) },
@@ -89,25 +105,53 @@ export class PublicEventsService {
       ];
     }
 
-    const [total, items] = await Promise.all([
+    const needMemorySort =
+      params.sort === 'price_asc' ||
+      params.sort === 'price_desc' ||
+      params.sort === 'recommended';
+
+    const [total, rawItems] = await Promise.all([
       this.prisma.client.event.count({ where }),
       this.prisma.client.event.findMany({
         where,
         include: {
           organization: { select: { id: true, name: true, slug: true, verificationStatus: true } },
+          ticketCategories: {
+            select: { priceMinor: true, capacity: true, sold: true, held: true, audience: true },
+          },
+          coupons: {
+            where: {
+              active: true,
+              type: 'PERCENT',
+              OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
+            },
+            select: { value: true },
+          },
           _count: { select: { sessions: true, attendees: { where: { status: 'REGISTERED' } } } },
         },
         orderBy: [{ startsAt: 'asc' }],
-        skip: (params.page - 1) * params.pageSize,
-        take: params.pageSize,
+        skip: needMemorySort ? 0 : (params.page - 1) * params.pageSize,
+        take: needMemorySort ? 200 : params.pageSize,
       }),
     ]);
 
-    return {
-      total,
-      page: params.page,
-      pageSize: params.pageSize,
-      items: items.map((e) => ({
+    const mapped = rawItems.map((e) => {
+      const cats = e.ticketCategories ?? [];
+      const minPriceMinor =
+        cats.length > 0 ? Math.min(...cats.map((c) => c.priceMinor)) : 0;
+      const allCatsSoldOut =
+        cats.length > 0 && cats.every((c) => c.sold + c.held >= c.capacity);
+      const isSoldOut = e.status === 'SOLD_OUT' || allCatsSoldOut;
+      const isOngoing = e.startsAt <= now && e.endsAt >= now;
+      const maxCouponPct =
+        e.coupons && e.coupons.length > 0
+          ? Math.max(...e.coupons.map((c) => c.value))
+          : null;
+      const hasSpecialDiscount = cats.some(
+        (c) => c.audience === 'EARLY_BIRD' || c.audience === 'STUDENT',
+      );
+
+      return {
         id: e.id,
         title: e.title,
         slug: e.slug,
@@ -121,13 +165,45 @@ export class PublicEventsService {
         capacity: e.capacity,
         registeredCount: e._count.attendees,
         sessionCount: e._count.sessions,
+        minPriceMinor,
+        isOngoing,
+        isSoldOut,
+        discountPercent: maxCouponPct,
+        hasSpecialDiscount,
         venueName: e.venueName,
         city: e.city,
         country: e.country,
         onlineUrl: e.onlineUrl ? true : false,
         bannerUrl: this.bannerUrl(e.bannerKey),
         organization: e.organization,
-      })),
+      };
+    });
+
+    let finalItems = mapped;
+    if (params.sort === 'price_asc') {
+      finalItems = [...mapped].sort((a, b) => a.minPriceMinor - b.minPriceMinor);
+    } else if (params.sort === 'price_desc') {
+      finalItems = [...mapped].sort((a, b) => b.minPriceMinor - a.minPriceMinor);
+    } else if (params.sort === 'recommended') {
+      finalItems = [...mapped].sort(
+        (a, b) =>
+          b.registeredCount - a.registeredCount ||
+          (b.organization.verificationStatus === 'VERIFIED' ? 1 : 0) -
+            (a.organization.verificationStatus === 'VERIFIED' ? 1 : 0) ||
+          a.startsAt.getTime() - b.startsAt.getTime(),
+      );
+    }
+
+    if (needMemorySort) {
+      const start = (params.page - 1) * params.pageSize;
+      finalItems = finalItems.slice(start, start + params.pageSize);
+    }
+
+    return {
+      total,
+      page: params.page,
+      pageSize: params.pageSize,
+      items: finalItems,
     };
   }
 
