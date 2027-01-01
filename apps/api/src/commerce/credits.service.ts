@@ -15,6 +15,7 @@ import type {
 } from '@eventora/contracts';
 import { PrismaService } from '../common/prisma.service';
 import { AuditService } from '../common/audit.service';
+import { FxService } from './fx.service';
 import { env } from '../common/env';
 
 const GLOBAL_POLICY_ID = 'global';
@@ -54,6 +55,7 @@ export class CreditsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly fx: FxService,
   ) {}
 
   // ───────────── Policy Management (A-17, A-18, A-19, A-22) ─────────────
@@ -1038,6 +1040,164 @@ export class CreditsService {
       entity: 'CreditPurchase',
       entityId: result.id,
       data: { packId: pack.id, credits: pack.credits, bonusCredits: result.bonusCredits, invoiceNumber },
+      req,
+    });
+    return result;
+  }
+
+  async purchaseCustomCredits(
+    organizationId: string,
+    actorId: string,
+    input: { ticketCount: number; currency?: string; paymentMethod?: string },
+    req: Request,
+  ) {
+    const qty = Math.floor(Number(input.ticketCount || 0));
+    if (!Number.isFinite(qty) || qty < 25 || qty > 1_000_000) {
+      throw new BadRequestException('Enter a custom ticket count between 25 and 1,000,000');
+    }
+
+    const now = new Date();
+    const org = await this.prisma.client.organization.findUnique({
+      where: { id: organizationId },
+      select: { currency: true },
+    });
+    const targetCurrency = (input.currency || org?.currency || 'USD').toUpperCase();
+
+    // Match effective-dated TicketRateTier volume bracket
+    const tiers = await this.prisma.client.ticketRateTier.findMany({
+      where: {
+        active: true,
+        startDate: { lte: now },
+        OR: [{ endDate: null }, { endDate: { gte: now } }],
+      },
+      orderBy: [{ minTickets: 'asc' }, { startDate: 'desc' }],
+    });
+    const tier =
+      tiers.find((t) => qty >= t.minTickets && (t.maxTickets === null || qty <= t.maxTickets)) ??
+      tiers[tiers.length - 1];
+    const unitRateUsdMinor = tier ? tier.pricePerTicketUsdMinor : 20; // default $0.20
+    const totalUsdMinor = qty * unitRateUsdMinor;
+    const fxConv = await this.fx.convertUsdMinor(totalUsdMinor, targetCurrency);
+
+    const invoiceNumber = `EVL-CR-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${crypto
+      .randomBytes(2)
+      .toString('hex')
+      .toUpperCase()}`;
+
+    const { policy: preloadedPolicy } = await this.getEffectivePolicy(organizationId);
+    const result = await this.prisma.client.$transaction(async (tx) => {
+      const { wallet, policy } = await this.syncWalletTx(tx, organizationId, now, preloadedPolicy);
+      const isFirstPurchase = !wallet.firstPurchaseBonusClaimedAt;
+      const bonusCredits =
+        isFirstPurchase && policy.firstPurchaseBonusPct > 0
+          ? Math.round((qty * policy.firstPurchaseBonusPct) / 100)
+          : 0;
+
+      const purchase = await tx.creditPurchase.create({
+        data: {
+          organizationId,
+          packId: null,
+          credits: qty,
+          bonusCredits,
+          subtotalMinor: fxConv.localMinor,
+          taxMinor: 0,
+          totalMinor: fxConv.localMinor,
+          currency: targetCurrency,
+          paymentMethod: input.paymentMethod || 'ONLINE',
+          paymentStatus: 'COMPLETED',
+          invoiceNumber,
+          createdById: actorId,
+        },
+      });
+
+      const purchasedGrant = await tx.creditGrant.create({
+        data: {
+          walletId: wallet.id,
+          organizationId,
+          bucket: 'PURCHASED',
+          source: 'PACK_PURCHASE',
+          initialAmount: qty,
+          remainingAmount: qty,
+          purchaseId: purchase.id,
+          note: `Custom purchase: ${qty} ticket credits (${invoiceNumber})`,
+          createdById: actorId,
+        },
+      });
+
+      let runningTotal =
+        wallet.dailyFreeRemaining + wallet.promotionalBalance + wallet.purchasedBalance + qty;
+
+      await tx.creditTransaction.create({
+        data: {
+          walletId: wallet.id,
+          organizationId,
+          grantId: purchasedGrant.id,
+          bucket: 'PURCHASED',
+          type: 'PURCHASE',
+          amount: qty,
+          balanceAfter: runningTotal,
+          referenceType: 'CUSTOM_PURCHASE',
+          referenceId: purchase.id,
+          idempotencyKey: `credit-custom-purchase:${purchase.id}`,
+          actorId,
+          reason: `Custom purchase of ${qty} ticket credits (${invoiceNumber})`,
+        },
+      });
+
+      if (bonusCredits > 0) {
+        const bonusGrant = await tx.creditGrant.create({
+          data: {
+            walletId: wallet.id,
+            organizationId,
+            bucket: 'PROMOTIONAL',
+            source: 'FIRST_PURCHASE_BONUS',
+            initialAmount: bonusCredits,
+            remainingAmount: bonusCredits,
+            expiresAt: new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000),
+            purchaseId: purchase.id,
+            note: `First-purchase bonus (+${policy.firstPurchaseBonusPct}%)`,
+            createdById: actorId,
+          },
+        });
+        runningTotal += bonusCredits;
+        await tx.creditTransaction.create({
+          data: {
+            walletId: wallet.id,
+            organizationId,
+            grantId: bonusGrant.id,
+            bucket: 'PROMOTIONAL',
+            type: 'GRANT',
+            amount: bonusCredits,
+            balanceAfter: runningTotal,
+            referenceType: 'FIRST_PURCHASE_BONUS',
+            referenceId: purchase.id,
+            idempotencyKey: `first-purchase-bonus:${purchase.id}`,
+            actorId,
+            reason: `First-purchase +${policy.firstPurchaseBonusPct}% bonus credits`,
+          },
+        });
+      }
+
+      await tx.creditWallet.update({
+        where: { id: wallet.id },
+        data: {
+          accountType: 'PAID',
+          purchasedBalance: { increment: qty },
+          promotionalBalance: { increment: bonusCredits },
+          ...(isFirstPurchase ? { firstPurchaseBonusClaimedAt: now } : {}),
+        },
+      });
+
+      return purchase;
+    }, CreditsService.TX_OPTS);
+
+    await this.audit.log({
+      actorId,
+      organizationId,
+      action: 'credits.custom.purchase',
+      entity: 'CreditPurchase',
+      entityId: result.id,
+      data: { credits: qty, bonusCredits: result.bonusCredits, currency: targetCurrency, invoiceNumber },
       req,
     });
     return result;

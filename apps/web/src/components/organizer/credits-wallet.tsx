@@ -65,7 +65,13 @@ interface WalletResponse {
   }[];
 }
 
-export function OrganizerCreditsWallet({ orgId }: { orgId: string }) {
+export function OrganizerCreditsWallet({
+  orgId,
+  orgCurrency = 'BHD',
+}: {
+  orgId: string;
+  orgCurrency?: string;
+}) {
   const [data, setData] = useState<WalletResponse | null>(null);
   const [packs, setPacks] = useState<CreditPack[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,6 +82,9 @@ export function OrganizerCreditsWallet({ orgId }: { orgId: string }) {
   const [estCapacity, setEstCapacity] = useState('200');
   const [estimate, setEstimate] = useState<any>(null);
   const [refInput, setRefInput] = useState('');
+  const [customCount, setCustomCount] = useState('500');
+  const [customQuote, setCustomQuote] = useState<any>(null);
+  const [purchaseMethod, setPurchaseMethod] = useState<'ONLINE' | 'CASH' | 'BANK_TRANSFER'>('ONLINE');
 
   const load = useCallback(async () => {
     if (!orgId) return;
@@ -98,6 +107,47 @@ export function OrganizerCreditsWallet({ orgId }: { orgId: string }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    const qty = Number(customCount);
+    if (!orgId || !Number.isFinite(qty) || qty < 25) {
+      setCustomQuote(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      apiFetch(`/orgs/${orgId}/license/quote?tickets=${qty}&currency=${orgCurrency}`)
+        .then(setCustomQuote)
+        .catch(() => setCustomQuote(null));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [orgId, orgCurrency, customCount]);
+
+  const buyCustomCredits = async () => {
+    const qty = Number(customCount);
+    if (!Number.isFinite(qty) || qty < 25) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch<{ invoiceNumber: string; credits: number; bonusCredits: number }>(
+        `/orgs/${orgId}/credits/custom-purchase`,
+        {
+          method: 'POST',
+          json: { ticketCount: qty, currency: orgCurrency, paymentMethod: purchaseMethod },
+        },
+      );
+      setNotice(
+        `Added ${res.credits.toLocaleString()} purchased credits${
+          res.bonusCredits > 0 ? ` (+${res.bonusCredits.toLocaleString()} first-purchase bonus!)` : ''
+        }. Invoice: ${res.invoiceNumber}`,
+      );
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Custom purchase failed');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runEstimate = async () => {
     try {
@@ -303,6 +353,65 @@ export function OrganizerCreditsWallet({ orgId }: { orgId: string }) {
               </button>
             </div>
           ))}
+        </div>
+
+        {/* Custom Number-Based Volume Purchase (Unified into Purchased Credits) */}
+        <div className="rounded-xl border border-[var(--ev-border)] bg-[var(--ev-surface)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-bold text-xs uppercase tracking-wider text-[var(--ev-muted)]">
+              Or Buy a Custom Number of Ticket Credits (Volume Rates)
+            </h4>
+            <div className="flex items-center gap-3 text-xs">
+              {(['ONLINE', 'CASH', 'BANK_TRANSFER'] as const).map((m) => (
+                <label key={m} className="inline-flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="unifiedPayMethod"
+                    checked={purchaseMethod === m}
+                    onChange={() => setPurchaseMethod(m)}
+                  />
+                  <span>{m.replace('_', ' ')}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="w-40">
+              <label className="block text-[11px] text-[var(--ev-muted)] mb-1">
+                Ticket count (min 25)
+              </label>
+              <input
+                type="number"
+                min={25}
+                max={1000000}
+                className="ev-input text-sm"
+                value={customCount}
+                onChange={(e) => setCustomCount(e.target.value)}
+              />
+            </div>
+            <div className="flex-1 min-w-[180px] text-xs">
+              {customQuote ? (
+                <>
+                  <p className="font-bold text-sm text-[var(--ev-blue)]">
+                    Total: {formatMoney(customQuote.localTotalMinor, customQuote.localCurrency)}
+                  </p>
+                  <p className="text-[var(--ev-muted)]">
+                    Rate: {formatMoney(customQuote.unitRateUsdMinor, 'USD')} / ticket
+                  </p>
+                </>
+              ) : (
+                <p className="text-[var(--ev-muted)]">Enter 25 or more tickets for a live quote.</p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={busy || Number(customCount) < 25}
+              onClick={buyCustomCredits}
+              className="ev-btn-cta text-xs disabled:opacity-50"
+            >
+              {busy ? 'Processing...' : `Buy ${Number(customCount || 0).toLocaleString()} credits`}
+            </button>
+          </div>
         </div>
       </div>
 

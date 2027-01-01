@@ -14,6 +14,7 @@ import type {
 import { PrismaService } from '../common/prisma.service';
 import { AuditService } from '../common/audit.service';
 import { FxService } from './fx.service';
+import { CreditsService } from './credits.service';
 
 @Injectable()
 export class LicenseService {
@@ -21,6 +22,7 @@ export class LicenseService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly fx: FxService,
+    private readonly credits: CreditsService,
   ) {}
 
   async getLicensePolicy() {
@@ -548,67 +550,23 @@ export class LicenseService {
     isFreeTicket: boolean,
     referenceId: string,
   ) {
-    const policy = await this.getLicensePolicy();
-    if (!policy.enforceTicketLicense) return;
-    if (isFreeTicket && !policy.countFreeTicketsInLicense) return;
-
-    const lic = await this.ensureOrgLicense(organizationId);
-    if (lic.exempt) return;
-    if (lic.suspended) {
-      throw new ForbiddenException(
-        'Ticket issuing is paused because this organizer license is suspended.',
-      );
-    }
-    const remaining = lic.ticketsAllocated - lic.ticketsUsed;
-    if (remaining < quantity) {
-      throw new ForbiddenException(
-        'This organizer has reached their ticket license limit. Please contact the event organizer.',
-      );
-    }
-
-    await this.prisma.client.$transaction([
-      this.prisma.client.organizationLicense.update({
-        where: { organizationId },
-        data: { ticketsUsed: { increment: quantity } },
-      }),
-      this.prisma.client.licenseLedger.create({
-        data: {
-          organizationId,
-          type: 'USAGE',
-          ticketsDelta: -quantity,
-          paymentStatus: 'PAID',
-          note: `Issued ${quantity} ticket(s) (${referenceId})`,
-          referenceId,
-        },
-      }),
-    ]);
+    // Unified v1.2 Ticket Credits & Daily Quota Wallet (single source of truth)
+    await this.credits.consumeCredits({
+      organizationId,
+      ticketCount: quantity,
+      referenceType: 'ORDER',
+      referenceId,
+      idempotencyKey: `checkout-consume:${referenceId}`,
+      ticketTierKind: isFreeTicket ? 'free' : 'paid',
+    });
   }
 
-  async restoreTicketsOnRefund(organizationId: string, quantity: number, referenceId: string) {
-    const policy = await this.getLicensePolicy();
-    if (!policy.restoreLicenseOnRefund) return;
-    const lic = await this.prisma.client.organizationLicense.findUnique({
-      where: { organizationId },
+  async restoreTicketsOnRefund(organizationId: string, _quantity: number, referenceId: string) {
+    // Unified v1.2 Ticket Credits refund return (returns to source bucket if grant still valid)
+    await this.credits.returnCreditsOnCancel({
+      organizationId,
+      referenceId,
+      wasCheckedIn: false,
     });
-    if (!lic) return;
-    const decrement = Math.min(quantity, lic.ticketsUsed);
-    if (decrement <= 0) return;
-
-    await this.prisma.client.$transaction([
-      this.prisma.client.organizationLicense.update({
-        where: { organizationId },
-        data: { ticketsUsed: { decrement } },
-      }),
-      this.prisma.client.licenseLedger.create({
-        data: {
-          organizationId,
-          type: 'REFUND_RESTORE',
-          ticketsDelta: decrement,
-          paymentStatus: 'PAID',
-          note: `Restored ${decrement} ticket credit(s) on refund (${referenceId})`,
-          referenceId,
-        },
-      }),
-    ]);
   }
 }

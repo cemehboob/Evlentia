@@ -85,6 +85,17 @@ export class OrgCreditsController {
     return this.credits.purchasePack(orgId, auth.user.id, body, req);
   }
 
+  @Post('custom-purchase')
+  @OrgRoles('OWNER', 'ADMIN')
+  purchaseCustom(
+    @Param('orgId') orgId: string,
+    @CurrentAuth() auth: AuthContext,
+    @Req() req: Request,
+    @Body() body: { ticketCount: number; currency?: string; paymentMethod?: string },
+  ) {
+    return this.credits.purchaseCustomCredits(orgId, auth.user.id, body, req);
+  }
+
   @Post('welcome-bonus')
   @OrgRoles('OWNER', 'ADMIN')
   claimWelcomeBonus(
