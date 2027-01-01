@@ -453,23 +453,50 @@ export class PublicEventsService {
         maxPerOrder: number;
       };
 
-      if (selectedCategoryId) {
+      // Build multi-tier cart lines (supports buying Standard + VIP + Student together in one order)
+      const requestedMap = new Map<string, number>();
+      if (input.items && input.items.length > 0) {
+        for (const it of input.items) {
+          requestedMap.set(it.categoryId, (requestedMap.get(it.categoryId) ?? 0) + it.quantity);
+        }
+      } else if (selectedCategoryId) {
+        requestedMap.set(selectedCategoryId, quantity);
+      }
+
+      const cartLines: { category: typeof category; quantity: number }[] = [];
+      if (requestedMap.size > 0) {
+        const sortedCatIds = [...requestedMap.keys()].sort();
         const lockedCats =
           env.dbProvider === 'mysql'
             ? await tx.$queryRaw<Array<typeof category>>`
                 SELECT \`id\`, \`name\`, \`priceMinor\`, \`capacity\`, \`sold\`, \`held\`, \`admitCount\`, \`maxPerOrder\`
                 FROM \`TicketCategory\`
-                WHERE \`id\` = ${selectedCategoryId} AND \`eventId\` = ${event.id}
+                WHERE \`eventId\` = ${event.id} AND \`id\` IN (${Prisma.join(sortedCatIds)})
+                ORDER BY \`id\` ASC
                 FOR UPDATE`
             : await tx.$queryRaw<Array<typeof category>>`
                 SELECT "id", "name", "priceMinor", "capacity", "sold", "held", "admitCount", "maxPerOrder"
                 FROM "TicketCategory"
-                WHERE "id" = ${selectedCategoryId} AND "eventId" = ${event.id}
+                WHERE "eventId" = ${event.id} AND "id" = ANY(${sortedCatIds}::text[])
+                ORDER BY "id" ASC
                 FOR UPDATE`;
-        if (!lockedCats[0]) {
-          throw new BadRequestException('Selected ticket category does not belong to this event');
+
+        if (lockedCats.length !== sortedCatIds.length) {
+          throw new BadRequestException('One or more selected ticket categories do not belong to this event');
         }
-        category = lockedCats[0];
+        for (const cat of lockedCats) {
+          const lineQty = requestedMap.get(cat.id) ?? 1;
+          if (lineQty > cat.maxPerOrder) {
+            throw new BadRequestException(
+              `Maximum ${cat.maxPerOrder} "${cat.name}" ticket(s) per booking`,
+            );
+          }
+          if (cat.sold + cat.held + lineQty > cat.capacity) {
+            throw new ConflictException(`Ticket category "${cat.name}" does not have enough tickets left`);
+          }
+          cartLines.push({ category: cat, quantity: lineQty });
+        }
+        category = cartLines[0].category;
       } else {
         const createdCat = await tx.ticketCategory.create({
           data: {
@@ -484,16 +511,16 @@ export class PublicEventsService {
           },
         });
         category = createdCat;
+        cartLines.push({ category: createdCat, quantity });
       }
 
-      if (quantity > category.maxPerOrder) {
-        throw new BadRequestException(`Maximum ${category.maxPerOrder} ticket(s) per booking`);
-      }
-      if (category.sold + category.held + quantity > category.capacity) {
-        throw new ConflictException(`Ticket category "${category.name}" is sold out`);
-      }
-
-      const subtotalMinor = category.priceMinor * quantity;
+      const totalQuantity = cartLines.reduce((s, l) => s + l.quantity, 0);
+      const totalAdmitCount = cartLines.reduce((s, l) => s + l.category.admitCount * l.quantity, 0);
+      const subtotalMinor = cartLines.reduce((s, l) => s + l.category.priceMinor * l.quantity, 0);
+      const passSummaryLabel =
+        cartLines.length === 1
+          ? cartLines[0].category.name
+          : cartLines.map((l) => `${l.quantity}× ${l.category.name}`).join(' + ');
       let paymentMethod: PaymentMethod;
       if (subtotalMinor === 0) {
         paymentMethod = 'FREE';
@@ -610,11 +637,13 @@ export class PublicEventsService {
         },
       });
 
-      // Increment sold count
-      await tx.ticketCategory.update({
-        where: { id: category.id },
-        data: { sold: { increment: quantity } },
-      });
+      // Increment sold count for every ticket category in the cart
+      for (const line of cartLines) {
+        await tx.ticketCategory.update({
+          where: { id: line.category.id },
+          data: { sold: { increment: line.quantity } },
+        });
+      }
 
       const orderStatus = paymentMethod === 'CASH' ? 'PENDING_CASH' : 'PAID';
       const paymentStatus = paymentMethod === 'CASH' ? 'PENDING_CASH' : 'PAID';
@@ -687,11 +716,11 @@ export class PublicEventsService {
           cashExpiresAt: paymentMethod === 'CASH' && finalTotalMinor > 0 ? new Date(cashDeadlineMs) : null,
           idempotencyKey: `ord-${reference}`,
           items: {
-            create: {
-              categoryId: category.id,
-              quantity,
-              unitPriceMinor: category.priceMinor,
-            },
+            create: cartLines.map((l) => ({
+              categoryId: l.category.id,
+              quantity: l.quantity,
+              unitPriceMinor: l.category.priceMinor,
+            })),
           },
           payments: {
             create: {
@@ -731,7 +760,7 @@ export class PublicEventsService {
           attendeeId: attendee.id,
           orderItemId: order.items[0].id,
           serial,
-          admitCount: category.admitCount * quantity,
+          admitCount: totalAdmitCount,
           reentryPolicy: 'NONE',
           mode: 'STATIC',
           status: ticketStatus,
@@ -755,15 +784,23 @@ export class PublicEventsService {
         }
       }
 
-      return { attendee, order, ticket, category, paymentMethod, paymentStatus };
+      return {
+        attendee,
+        order,
+        ticket,
+        category: { ...category, name: passSummaryLabel },
+        totalQuantity,
+        paymentMethod,
+        paymentStatus,
+      };
     });
 
-    const { attendee: result, order, ticket, category, paymentMethod, paymentStatus } = txResult;
+    const { attendee: result, order, ticket, category, totalQuantity, paymentMethod, paymentStatus } = txResult;
 
     // Enforce organizer ticket-count license quota (controlled by Admin)
     await this.licenses.consumeTicketsForCheckout(
       event.organizationId,
-      quantity,
+      totalQuantity,
       order.totalMinor === 0,
       result.reference,
     );

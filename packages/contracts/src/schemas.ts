@@ -380,6 +380,16 @@ export const registrationSchema = z.object({
   sessionIds: z.array(z.uuid()).min(1, 'Choose at least one session').max(100),
   categoryId: z.uuid().optional().nullable(),
   quantity: z.number().int().min(1).max(20).default(1),
+  items: z
+    .array(
+      z.object({
+        categoryId: z.uuid(),
+        quantity: z.number().int().min(1).max(20),
+      }),
+    )
+    .min(1)
+    .max(20)
+    .optional(),
   paymentMethod: z.enum(PAYMENT_METHODS).optional(),
   couponCode: z.string().trim().max(64).optional().nullable(),
   promoterCode: z.string().trim().max(64).optional().nullable(),

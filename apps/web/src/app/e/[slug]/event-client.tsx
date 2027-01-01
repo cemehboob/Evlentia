@@ -114,8 +114,7 @@ export function EventPageClient({ slug }: { slug: string }) {
   const [email, setEmail] = useState('');
   const [mobile, setMobile] = useState('');
   const [selectedSessions, setSelectedSessions] = useState<string[]>([]);
-  const [categoryId, setCategoryId] = useState<string>('');
-  const [quantity, setQuantity] = useState<number>(1);
+  const [cart, setCart] = useState<Record<string, number>>({});
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [consent, setConsent] = useState(false);
@@ -193,7 +192,11 @@ export function EventPageClient({ slug }: { slug: string }) {
           );
         }
         if (!data.locked && data.ticketCategories && data.ticketCategories.length > 0) {
-          setCategoryId((prev) => prev || data.ticketCategories![0].id);
+          setCart((prev) => {
+            if (Object.values(prev).some((q) => q > 0)) return prev;
+            const firstAvailable = data.ticketCategories!.find((c) => c.remaining > 0) ?? data.ticketCategories![0];
+            return firstAvailable && firstAvailable.remaining > 0 ? { [firstAvailable.id]: 1 } : {};
+          });
         }
         if (!data.locked && data.paymentSettings) {
           if (!data.paymentSettings.allowCash && data.paymentSettings.allowOnline) {
@@ -238,13 +241,26 @@ export function EventPageClient({ slug }: { slug: string }) {
     );
   };
 
-  const selectedCategory =
-    event?.ticketCategories?.find((c) => c.id === categoryId) ??
-    event?.ticketCategories?.[0] ??
-    null;
-  const totalMinor = (selectedCategory?.priceMinor ?? 0) * quantity;
+  const cartItems = (event?.ticketCategories ?? [])
+    .map((cat) => ({ cat, quantity: cart[cat.id] ?? 0 }))
+    .filter((entry) => entry.quantity > 0);
+  const totalTicketsInCart = cartItems.reduce((sum, entry) => sum + entry.quantity, 0);
+  const totalMinor = cartItems.reduce(
+    (sum, entry) => sum + entry.cat.priceMinor * entry.quantity,
+    0,
+  );
+  const selectedCategory = cartItems[0]?.cat ?? event?.ticketCategories?.[0] ?? null;
+
+  const updateCartQty = (catId: string, nextQty: number, maxAllowed: number) => {
+    const clamped = Math.max(0, Math.min(maxAllowed, nextQty));
+    setCart((prev) => ({ ...prev, [catId]: clamped }));
+  };
 
   const submitRegistration = async (confirmDuplicate = false) => {
+    if (event?.ticketCategories && event.ticketCategories.length > 0 && cartItems.length === 0) {
+      setFormError('Please add at least one ticket to your cart.');
+      return;
+    }
     setSubmitting(true);
     setFormError(null);
     setDuplicatePrompt(null);
@@ -281,7 +297,14 @@ export function EventPageClient({ slug }: { slug: string }) {
           mobile: mobile.trim() || null,
           sessionIds: selectedSessions,
           categoryId: selectedCategory?.id ?? null,
-          quantity,
+          quantity: totalTicketsInCart || 1,
+          items:
+            cartItems.length > 0
+              ? cartItems.map((entry) => ({
+                  categoryId: entry.cat.id,
+                  quantity: entry.quantity,
+                }))
+              : undefined,
           paymentMethod: totalMinor > 0 ? paymentMethod : 'FREE',
           confirmDuplicate,
           answers,
@@ -673,74 +696,114 @@ export function EventPageClient({ slug }: { slug: string }) {
                         </div>
                       )}
 
-                      {/* Ticket category & quantity */}
+                      {/* Multi-tier Ticket Cart */}
                       {event.ticketCategories && event.ticketCategories.length > 0 && (
-                        <fieldset className="space-y-2">
-                          <legend className="text-sm font-semibold">Select pass type</legend>
+                        <fieldset className="space-y-2.5">
+                          <legend className="text-sm font-semibold">
+                            Select tickets (mix &amp; match pass types)
+                          </legend>
                           {event.ticketCategories.map((cat) => {
                             const soldOut = cat.remaining <= 0;
-                            const active = (selectedCategory?.id ?? '') === cat.id;
+                            const qty = cart[cat.id] ?? 0;
+                            const maxAllowed = Math.min(cat.maxPerOrder ?? 10, cat.remaining, 20);
                             return (
-                              <label
+                              <div
                                 key={cat.id}
-                                className={`flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer ${
-                                  active
+                                className={`flex items-center justify-between gap-3 p-3 rounded-xl border transition ${
+                                  qty > 0
                                     ? 'border-[var(--ev-blue)] bg-[var(--ev-blue)]/5'
                                     : 'border-[var(--ev-border)]'
-                                } ${soldOut ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                } ${soldOut ? 'opacity-50' : ''}`}
                               >
-                                <span className="flex items-center gap-2.5 text-sm">
-                                  <input
-                                    type="radio"
-                                    name="ticket-cat"
-                                    disabled={soldOut}
-                                    checked={active}
-                                    onChange={() => setCategoryId(cat.id)}
-                                  />
-                                  <span>
-                                    <span className="font-semibold flex items-center gap-1.5 flex-wrap">
-                                      {cat.name}
-                                      {cat.audience && AUDIENCE_BADGE[cat.audience] && (
-                                        <span
-                                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${AUDIENCE_BADGE[cat.audience].cls}`}
-                                        >
-                                          {AUDIENCE_BADGE[cat.audience].label}
-                                        </span>
-                                      )}
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-sm flex items-center gap-1.5 flex-wrap">
+                                    <span>{cat.name}</span>
+                                    {cat.audience && AUDIENCE_BADGE[cat.audience] && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${AUDIENCE_BADGE[cat.audience].cls}`}
+                                      >
+                                        {AUDIENCE_BADGE[cat.audience].label}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-xs text-[var(--ev-muted)] mt-0.5 flex items-center gap-2">
+                                    <span className="font-bold text-[var(--ev-ink)]">
+                                      {cat.priceMinor > 0
+                                        ? formatMoney(cat.priceMinor, event.currency ?? 'USD')
+                                        : 'Free'}
                                     </span>
-                                    <span className="text-xs text-[var(--ev-muted)]">
-                                      {soldOut ? 'Sold out' : `${cat.remaining} left`}
+                                    <span>·</span>
+                                    <span>{soldOut ? 'Sold out' : `${cat.remaining} left`}</span>
+                                  </div>
+                                </div>
+
+                                {!soldOut ? (
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      aria-label={`Decrease ${cat.name} quantity`}
+                                      disabled={qty <= 0}
+                                      onClick={() => updateCartQty(cat.id, qty - 1, maxAllowed)}
+                                      className="w-8 h-8 rounded-lg border border-[var(--ev-border)] bg-[var(--ev-surface)] font-bold text-sm disabled:opacity-35 hover:border-[var(--ev-blue)]"
+                                    >
+                                      −
+                                    </button>
+                                    <span className="w-7 text-center text-sm font-bold tabular-nums">
+                                      {qty}
                                     </span>
+                                    <button
+                                      type="button"
+                                      aria-label={`Increase ${cat.name} quantity`}
+                                      disabled={qty >= maxAllowed}
+                                      onClick={() => updateCartQty(cat.id, qty + 1, maxAllowed)}
+                                      className="w-8 h-8 rounded-lg border border-[var(--ev-border)] bg-[var(--ev-surface)] font-bold text-sm disabled:opacity-35 hover:border-[var(--ev-blue)]"
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs font-semibold text-[#C62828] shrink-0">
+                                    Sold out
                                   </span>
-                                </span>
-                                <span className="font-bold text-sm">
-                                  {cat.priceMinor > 0
-                                    ? formatMoney(cat.priceMinor, event.currency ?? 'USD')
-                                    : 'Free'}
-                                </span>
-                              </label>
+                                )}
+                              </div>
                             );
                           })}
 
-                          <div className="flex items-center justify-between pt-1">
-                            <label htmlFor="reg-qty" className="text-xs font-medium">
-                              Quantity
-                            </label>
-                            <select
-                              id="reg-qty"
-                              className="ev-input !w-24 !min-h-[36px]"
-                              value={quantity}
-                              onChange={(e) => setQuantity(Number(e.target.value))}
-                            >
-                              {Array.from(
-                                { length: Math.min(selectedCategory?.maxPerOrder ?? 5, 10) },
-                                (_, i) => i + 1,
-                              ).map((n) => (
-                                <option key={n} value={n}>
-                                  {n}
-                                </option>
-                              ))}
-                            </select>
+                          {/* Live Cart Summary */}
+                          <div className="rounded-xl border border-[var(--ev-border)] bg-[var(--ev-surface)] p-3 space-y-1.5 text-xs">
+                            <div className="font-bold uppercase tracking-wider text-[10px] text-[var(--ev-muted)]">
+                              Your Ticket Cart ({totalTicketsInCart}{' '}
+                              {totalTicketsInCart === 1 ? 'ticket' : 'tickets'})
+                            </div>
+                            {cartItems.length === 0 ? (
+                              <p className="text-[var(--ev-muted)]">
+                                Use the + button above to add one or more passes.
+                              </p>
+                            ) : (
+                              <>
+                                {cartItems.map(({ cat, quantity: q }) => (
+                                  <div key={cat.id} className="flex justify-between gap-2">
+                                    <span>
+                                      {q} × {cat.name}
+                                    </span>
+                                    <span className="font-semibold">
+                                      {cat.priceMinor > 0
+                                        ? formatMoney(cat.priceMinor * q, event.currency ?? 'USD')
+                                        : 'Free'}
+                                    </span>
+                                  </div>
+                                ))}
+                                <div className="pt-1.5 border-t border-[var(--ev-border)] flex justify-between font-bold text-sm">
+                                  <span>Total</span>
+                                  <span className="text-[var(--ev-blue)]">
+                                    {totalMinor > 0
+                                      ? formatMoney(totalMinor, event.currency ?? 'USD')
+                                      : 'Free'}
+                                  </span>
+                                </div>
+                              </>
+                            )}
                           </div>
                         </fieldset>
                       )}
@@ -998,18 +1061,28 @@ export function EventPageClient({ slug }: { slug: string }) {
 
                       {/* Clear Ticket Price & Order Summary */}
                       <div className="rounded-xl bg-[var(--ev-surface)] border border-[var(--ev-border)] p-3.5 text-sm space-y-1.5">
-                        <div className="flex items-center justify-between text-xs text-[var(--ev-muted)]">
-                          <span>
-                            {selectedCategory
-                              ? `${selectedCategory.name} × ${quantity}`
-                              : `General Admission × ${quantity}`}
-                          </span>
-                          <span>
-                            {selectedCategory && selectedCategory.priceMinor > 0
-                              ? `${formatMoney(selectedCategory.priceMinor, event.currency ?? 'USD')} each`
-                              : 'Free'}
-                          </span>
-                        </div>
+                        {cartItems.length > 0 ? (
+                          cartItems.map(({ cat, quantity: q }) => (
+                            <div
+                              key={cat.id}
+                              className="flex items-center justify-between text-xs text-[var(--ev-muted)]"
+                            >
+                              <span>
+                                {cat.name} × {q}
+                              </span>
+                              <span>
+                                {cat.priceMinor > 0
+                                  ? formatMoney(cat.priceMinor * q, event.currency ?? 'USD')
+                                  : 'Free'}
+                              </span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="flex items-center justify-between text-xs text-[var(--ev-muted)]">
+                            <span>General Admission × 1</span>
+                            <span>Free</span>
+                          </div>
+                        )}
                         <div className="flex items-center justify-between font-bold pt-1 border-t border-[var(--ev-border)]">
                           <span>Total due</span>
                           <span className="text-[var(--ev-blue)]">
