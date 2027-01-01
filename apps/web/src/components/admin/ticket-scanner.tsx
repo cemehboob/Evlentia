@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { formatDateTime, formatMoney } from '@eventora/contracts';
 import { adminFetch } from '@/lib/admin-api';
+import { CameraQrScanner } from '@/components/camera-qr-scanner';
 
 interface ScanResponse {
   valid: boolean;
@@ -53,26 +54,6 @@ export function AdminTicketScanner() {
   const [result, setResult] = useState<ScanResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const timerRef = useRef<number | null>(null);
-  const [cameraOn, setCameraOn] = useState(false);
-  const [cameraNote, setCameraNote] = useState<string | null>(null);
-
-  const stopCamera = () => {
-    if (timerRef.current) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setCameraOn(false);
-  };
-
-  useEffect(() => () => stopCamera(), []);
-
   const runScan = async (rawCode: string) => {
     const clean = rawCode.trim();
     if (!clean) return;
@@ -89,51 +70,6 @@ export function AdminTicketScanner() {
       setError(e instanceof Error ? e.message : 'Unable to scan ticket');
     } finally {
       setScanning(false);
-    }
-  };
-
-  const startCamera = async () => {
-    setCameraNote(null);
-    setError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-      });
-      streamRef.current = stream;
-      setCameraOn(true);
-      setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
-        }
-      }, 50);
-
-      const Detector = (window as unknown as { BarcodeDetector?: any }).BarcodeDetector;
-      if (!Detector) {
-        setCameraNote(
-          'Camera preview is active, but your browser does not support built-in QR decoding. Use Chrome/Edge or scan with a handheld scanner below.',
-        );
-        return;
-      }
-      const detector = new Detector({ formats: ['qr_code'] });
-      let lastScanned = '';
-      let lastAt = 0;
-      timerRef.current = window.setInterval(async () => {
-        if (!videoRef.current || videoRef.current.readyState < 2) return;
-        try {
-          const codes = await detector.detect(videoRef.current);
-          const val = codes?.[0]?.rawValue as string | undefined;
-          if (val && (val !== lastScanned || Date.now() - lastAt > 3500)) {
-            lastScanned = val;
-            lastAt = Date.now();
-            await runScan(val);
-          }
-        } catch {}
-      }, 450);
-    } catch {
-      setCameraNote(
-        'Camera access unavailable. Use a handheld scanner or paste the Evlentia QR token / ticket serial below.',
-      );
     }
   };
 
@@ -181,23 +117,7 @@ export function AdminTicketScanner() {
           </div>
         </div>
 
-        <div className="space-y-2">
-          {!cameraOn ? (
-            <button type="button" onClick={startCamera} className="ev-btn-secondary w-full text-sm">
-              📷 Open Camera QR Scanner
-            </button>
-          ) : (
-            <div className="space-y-2">
-              <div className="rounded-xl overflow-hidden border border-[var(--ev-border)] bg-black aspect-video">
-                <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
-              </div>
-              <button type="button" onClick={stopCamera} className="ev-btn-secondary w-full text-xs">
-                Stop Camera
-              </button>
-            </div>
-          )}
-          {cameraNote && <p className="text-xs text-[var(--ev-muted)]">{cameraNote}</p>}
-        </div>
+        <CameraQrScanner onScan={runScan} disabled={scanning} />
 
         <form
           onSubmit={(e) => {
