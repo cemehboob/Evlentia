@@ -390,13 +390,17 @@ export function OrganizerCreditsWallet({
               />
             </div>
             <div className="flex-1 min-w-[180px] text-xs">
-              {customQuote ? (
+              {customQuote && typeof customQuote.localAmountMinor === 'number' ? (
                 <>
                   <p className="font-bold text-sm text-[var(--ev-blue)]">
-                    Total: {formatMoney(customQuote.localTotalMinor, customQuote.localCurrency)}
+                    Total:{' '}
+                    {formatMoney(
+                      customQuote.localAmountMinor,
+                      customQuote.currency || orgCurrency || 'USD',
+                    )}
                   </p>
                   <p className="text-[var(--ev-muted)]">
-                    Rate: {formatMoney(customQuote.unitRateUsdMinor, 'USD')} / ticket
+                    Rate: {formatMoney(customQuote.unitRateUsdMinor ?? 0, 'USD')} / ticket
                   </p>
                 </>
               ) : (
