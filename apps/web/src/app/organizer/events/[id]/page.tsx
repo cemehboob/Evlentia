@@ -65,9 +65,12 @@ interface EventDetail {
   addressLine: string | null;
   city: string | null;
   country: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   onlineUrl: string | null;
   policies: string | null;
   bannerUrl: string | null;
+  gallery?: string[];
   settings?: {
     payment?: { allowCash?: boolean; allowOnline?: boolean; cashInstructions?: string };
   };
@@ -190,6 +193,8 @@ export default function ManageEventPage() {
   const [eAddressLine, setEAddressLine] = useState('');
   const [eCity, setECity] = useState('');
   const [eCountry, setECountry] = useState('');
+  const [eLatitude, setELatitude] = useState('');
+  const [eLongitude, setELongitude] = useState('');
   const [eOnlineUrl, setEOnlineUrl] = useState('');
   const [eCapacity, setECapacity] = useState('');
   const [ePolicies, setEPolicies] = useState('');
@@ -256,6 +261,8 @@ export default function ManageEventPage() {
       setEAddressLine(ev.addressLine ?? '');
       setECity(ev.city ?? '');
       setECountry(ev.country ?? '');
+      setELatitude(ev.latitude != null ? String(ev.latitude) : '');
+      setELongitude(ev.longitude != null ? String(ev.longitude) : '');
       setEOnlineUrl(ev.onlineUrl ?? '');
       setECapacity(ev.capacity ? String(ev.capacity) : '');
       setEPolicies(ev.policies ?? '');
@@ -437,6 +444,8 @@ export default function ManageEventPage() {
           addressLine: eAddressLine.trim() || null,
           city: eCity.trim() || null,
           country: eCountry || null,
+          latitude: eLatitude.trim() ? Number(eLatitude) : null,
+          longitude: eLongitude.trim() ? Number(eLongitude) : null,
           onlineUrl: eOnlineUrl.trim() || null,
           capacity: eCapacity ? Number(eCapacity) : null,
           policies: ePolicies.trim() || null,
@@ -556,7 +565,7 @@ export default function ManageEventPage() {
               </div>
 
               <div className="ev-card p-6 space-y-4">
-                <h2 className="font-bold text-lg">Event poster</h2>
+                <h2 className="font-bold text-lg">Event poster &amp; sample pictures</h2>
                 {event.bannerUrl && (
                   <img
                     src={event.bannerUrl}
@@ -564,17 +573,69 @@ export default function ManageEventPage() {
                     className="w-full h-40 object-cover rounded-xl border border-[var(--ev-border)]"
                   />
                 )}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) uploadBanner(f);
-                  }}
-                  className="text-sm"
-                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="ev-btn-primary cursor-pointer inline-flex items-center gap-2 text-xs">
+                    <span>Choose Poster Image</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) uploadBanner(f);
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  <label className="ev-btn-secondary cursor-pointer inline-flex items-center gap-2 text-xs">
+                    <span>+ Add Sample Picture</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setError(null);
+                        const fd = new FormData();
+                        fd.append('file', f);
+                        try {
+                          await apiFetch(`/orgs/${orgId}/events/${id}/gallery`, {
+                            method: 'POST',
+                            body: fd,
+                          });
+                          setNotice('Sample picture added to event gallery.');
+                          await load();
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Unable to upload photo');
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                {event.gallery && event.gallery.length > 0 && (
+                  <div className="grid grid-cols-3 gap-2 pt-2">
+                    {event.gallery.map((imgUrl, idx) => (
+                      <div key={idx} className="relative group rounded-lg overflow-hidden border border-[var(--ev-border)] aspect-[16/10]">
+                        <img src={imgUrl} alt={`Sample ${idx + 1}`} className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/orgs/${orgId}/events/${id}/gallery/${idx}`, {
+                              method: 'DELETE',
+                            }).catch((err) => setError(err.message));
+                            await load();
+                          }}
+                          className="absolute top-1 right-1 bg-black/75 text-white text-[10px] font-bold px-1.5 py-0.5 rounded hover:bg-[#C62828]"
+                          title="Remove photo"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <p className="text-xs text-[var(--ev-muted)]">
-                  Images are re-encoded to WebP with metadata stripped (max 5 MB).
+                  Upload 1 main poster and up to 6 sample pictures (PNG, JPG, WebP, max 5 MB each).
                 </p>
               </div>
             </div>
@@ -766,6 +827,65 @@ export default function ManageEventPage() {
                       ))}
                     </select>
                   </div>
+                </div>
+
+                <div className="rounded-xl border border-[var(--ev-border)] bg-[var(--ev-surface)] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold">Venue Coordinates (Google Map Pin)</label>
+                    <span className="text-[11px] text-[var(--ev-muted)]">
+                      Paste Google Maps link or lat, lng
+                    </span>
+                  </div>
+                  <input
+                    className="ev-input text-xs"
+                    placeholder="Paste Google Maps URL or '26.2285, 50.5860' to auto-fill coordinates..."
+                    onChange={(e) => {
+                      const m = /(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/.exec(e.target.value);
+                      if (m) {
+                        setELatitude(m[1]);
+                        setELongitude(m[2]);
+                      }
+                    }}
+                  />
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-[var(--ev-muted)] mb-1">Latitude</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min={-90}
+                        max={90}
+                        className="ev-input text-sm"
+                        placeholder="e.g. 26.2285"
+                        value={eLatitude}
+                        onChange={(e) => setELatitude(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--ev-muted)] mb-1">Longitude</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min={-180}
+                        max={180}
+                        className="ev-input text-sm"
+                        placeholder="e.g. 50.5860"
+                        value={eLongitude}
+                        onChange={(e) => setELongitude(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  {eLatitude.trim() && eLongitude.trim() && (
+                    <div className="rounded-xl overflow-hidden border border-[var(--ev-border)] h-44">
+                      <iframe
+                        title="Event Venue Map Preview"
+                        src={`https://maps.google.com/maps?q=${encodeURIComponent(`${eLatitude.trim()},${eLongitude.trim()}`)}&z=15&output=embed`}
+                        className="w-full h-full border-0"
+                        loading="lazy"
+                        referrerPolicy="no-referrer-when-downgrade"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-4">

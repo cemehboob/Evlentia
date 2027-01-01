@@ -60,7 +60,23 @@ function WizardContent() {
   const [addressLine, setAddressLine] = useState('');
   const [city, setCity] = useState('');
   const [country, setCountry] = useState('US');
+  const [latitude, setLatitude] = useState('');
+  const [longitude, setLongitude] = useState('');
+  const [coordsPaste, setCoordsPaste] = useState('');
   const [onlineUrl, setOnlineUrl] = useState('');
+
+  const parseCoordsInput = (raw: string) => {
+    setCoordsPaste(raw);
+    const match = /(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/.exec(raw);
+    if (match) {
+      const lat = Number(match[1]);
+      const lng = Number(match[2]);
+      if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        setLatitude(String(lat));
+        setLongitude(String(lng));
+      }
+    }
+  };
 
   const [capacity, setCapacity] = useState('');
   const [duplicateRule, setDuplicateRule] = useState<DuplicateRule>('EMAIL');
@@ -167,6 +183,8 @@ function WizardContent() {
           addressLine: addressLine || null,
           city: city || null,
           country: country || null,
+          latitude: latitude.trim() ? Number(latitude) : null,
+          longitude: longitude.trim() ? Number(longitude) : null,
           onlineUrl: onlineUrl || null,
           capacity: capacity ? Number(capacity) : null,
           policies: policies || null,
@@ -435,6 +453,56 @@ function WizardContent() {
               value={onlineUrl}
               onChange={(e) => setOnlineUrl(e.target.value)}
             />
+
+            {/* Google Map Coordinates (Free Embed) */}
+            <div className="rounded-xl border border-[var(--ev-border)] bg-[var(--ev-surface)] p-4 space-y-3">
+              <div>
+                <p className="text-xs font-bold">Venue Coordinates (Google Map Pin)</p>
+                <p className="text-[11px] text-[var(--ev-muted)]">
+                  Paste a Google Maps link or coordinates (e.g. <code>26.2285, 50.5860</code>) or
+                  enter Latitude &amp; Longitude below so attendees see the exact map pin.
+                </p>
+              </div>
+              <input
+                className="ev-input text-xs"
+                placeholder="Paste Google Maps link or '26.2285, 50.5860' to auto-fill..."
+                value={coordsPaste}
+                onChange={(e) => parseCoordsInput(e.target.value)}
+              />
+              <div className="grid sm:grid-cols-2 gap-3">
+                <input
+                  type="number"
+                  step="any"
+                  min={-90}
+                  max={90}
+                  className="ev-input text-sm"
+                  placeholder="Latitude (e.g. 26.2285)"
+                  value={latitude}
+                  onChange={(e) => setLatitude(e.target.value)}
+                />
+                <input
+                  type="number"
+                  step="any"
+                  min={-180}
+                  max={180}
+                  className="ev-input text-sm"
+                  placeholder="Longitude (e.g. 50.5860)"
+                  value={longitude}
+                  onChange={(e) => setLongitude(e.target.value)}
+                />
+              </div>
+              {latitude.trim() && longitude.trim() && (
+                <div className="rounded-xl overflow-hidden border border-[var(--ev-border)] h-48">
+                  <iframe
+                    title="Venue Map Preview"
+                    src={`https://maps.google.com/maps?q=${encodeURIComponent(`${latitude.trim()},${longitude.trim()}`)}&z=15&output=embed`}
+                    className="w-full h-full border-0"
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

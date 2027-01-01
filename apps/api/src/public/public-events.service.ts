@@ -62,7 +62,8 @@ export class PublicEventsService {
   ) {}
 
   private bannerUrl(key?: string | null) {
-    return key ? `${env.apiUrl}/api/v1/media/${key}` : null;
+    if (!key) return null;
+    return key.startsWith('data:') ? key : `${env.apiUrl}/api/v1/media/${key}`;
   }
 
   async explore(params: {
@@ -334,6 +335,11 @@ export class PublicEventsService {
         address: address || null,
       }),
       bannerUrl: this.bannerUrl(event.bannerKey),
+      gallery: Array.isArray((event.settings as { gallery?: unknown } | null)?.gallery)
+        ? ((event.settings as { gallery: string[] }).gallery).map((g) =>
+            g.startsWith('data:') ? g : `${env.apiUrl}/api/v1/media/${g}`,
+          )
+        : [],
       policies: event.policies,
       seoTitle: event.seoTitle,
       seoDescription: event.seoDescription,

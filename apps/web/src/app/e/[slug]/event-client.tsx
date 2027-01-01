@@ -77,9 +77,12 @@ interface PublicEventDetail {
   city?: string | null;
   region?: string | null;
   country?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   onlineUrl?: string | null;
   mapUrl?: string | null;
   bannerUrl?: string | null;
+  gallery?: string[];
   policies?: string | null;
   organization: { name: string; verificationStatus?: string; contactEmail?: string | null };
   registrationSettings?: {
@@ -163,6 +166,8 @@ export function EventPageClient({ slug }: { slug: string }) {
 
   // Viewer local timezone (show when different from event timezone)
   const [viewerTz, setViewerTz] = useState<string | null>(null);
+  const [activePhoto, setActivePhoto] = useState<string | null>(null);
+  const [descExpanded, setDescExpanded] = useState(false);
 
   useEffect(() => {
     setViewerTz(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -402,16 +407,43 @@ export function EventPageClient({ slug }: { slug: string }) {
               }}
             />
 
-            {/* Poster */}
-            {event.bannerUrl && (
-              <div className="rounded-2xl overflow-hidden border border-[var(--ev-border)] max-h-80 bg-[#0B2472]">
-                <img
-                  src={event.bannerUrl}
-                  alt={event.title}
-                  className="w-full h-full max-h-80 object-cover"
-                />
-              </div>
-            )}
+            {/* Poster + Sample Pictures Gallery */}
+            {(event.bannerUrl || (event.gallery && event.gallery.length > 0)) && (() => {
+              const allPhotos = [
+                ...(event.bannerUrl ? [event.bannerUrl] : []),
+                ...(event.gallery ?? []),
+              ];
+              const mainPhoto = activePhoto && allPhotos.includes(activePhoto) ? activePhoto : allPhotos[0];
+              return (
+                <div className="space-y-3">
+                  <div className="rounded-2xl overflow-hidden border border-[var(--ev-border)] bg-[#0B2472] aspect-[16/9] max-h-[420px] w-full">
+                    <img
+                      src={mainPhoto}
+                      alt={event.title}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  {allPhotos.length > 1 && (
+                    <div className="flex gap-2.5 overflow-x-auto pb-1">
+                      {allPhotos.map((photo, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setActivePhoto(photo)}
+                          className={`shrink-0 w-28 aspect-[16/10] rounded-xl overflow-hidden border-2 transition ${
+                            mainPhoto === photo
+                              ? 'border-[var(--ev-blue)] ring-2 ring-[var(--ev-blue)]/40'
+                              : 'border-[var(--ev-border)] opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          <img src={photo} alt={`${event.title} photo ${idx + 1}`} className="w-full h-full object-cover" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="grid lg:grid-cols-12 gap-8 items-start">
               {/* Event details */}
@@ -521,15 +553,85 @@ export function EventPageClient({ slug }: { slug: string }) {
                   </div>
                 </div>
 
-                {/* About */}
+                {/* About / Expandable Description */}
                 {event.description && (
-                  <section className="space-y-2">
-                    <h2 className="text-xl font-bold">About this event</h2>
-                    <p className="whitespace-pre-line text-sm leading-relaxed">
+                  <section id="event-description" className="ev-card p-6 space-y-3">
+                    <h2 className="text-xl font-bold">Description</h2>
+                    <p
+                      className={`whitespace-pre-line text-sm leading-relaxed ${
+                        !descExpanded && event.description.length > 360 ? 'line-clamp-6' : ''
+                      }`}
+                    >
                       {event.description}
                     </p>
+                    {event.description.length > 360 && (
+                      <button
+                        type="button"
+                        onClick={() => setDescExpanded((v) => !v)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--ev-border)] bg-[var(--ev-surface)] text-xs font-semibold hover:border-[var(--ev-blue)]"
+                      >
+                        {descExpanded ? 'Show less ⌃' : 'Read more ⌄'}
+                      </button>
+                    )}
                   </section>
                 )}
+
+                {/* Address & Embedded Free Google Map */}
+                {(event.latitude != null && event.longitude != null) ||
+                event.venueName ||
+                event.addressLine ||
+                event.city ? (
+                  <section id="event-map" className="ev-card p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold">Address</h2>
+                        <p className="text-sm text-[var(--ev-muted)] mt-0.5">
+                          {[
+                            event.venueName,
+                            event.addressLine,
+                            event.city,
+                            event.region,
+                            event.country ? countryName(event.country) : null,
+                          ]
+                            .filter(Boolean)
+                            .join(', ') || `${event.latitude}, ${event.longitude}`}
+                        </p>
+                      </div>
+                      <a
+                        href={
+                          event.latitude != null && event.longitude != null
+                            ? `https://www.google.com/maps/search/?api=1&query=${event.latitude},${event.longitude}`
+                            : event.mapUrl ||
+                              `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                [event.venueName, event.addressLine, event.city, event.country]
+                                  .filter(Boolean)
+                                  .join(', '),
+                              )}`
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B2472] text-white text-xs font-bold hover:opacity-90 shrink-0"
+                      >
+                        🗺 View on map ↗
+                      </a>
+                    </div>
+                    <div className="rounded-2xl overflow-hidden border border-[var(--ev-border)] h-72 w-full bg-[var(--ev-surface)]">
+                      <iframe
+                        title="Event Venue Google Map"
+                        src={`https://maps.google.com/maps?q=${encodeURIComponent(
+                          event.latitude != null && event.longitude != null
+                            ? `${event.latitude},${event.longitude}`
+                            : [event.venueName, event.addressLine, event.city, event.country]
+                                .filter(Boolean)
+                                .join(', '),
+                        )}&z=15&output=embed`}
+                        className="w-full h-full border-0"
+                        loading="lazy"
+                        referrerPolicy="no-referrer-when-downgrade"
+                      />
+                    </div>
+                  </section>
+                ) : null}
 
                 {/* Schedule */}
                 {event.sessions && event.sessions.length > 0 && (

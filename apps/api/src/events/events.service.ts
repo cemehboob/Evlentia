@@ -42,7 +42,8 @@ export class EventsService {
   ) {}
 
   private bannerUrl(key?: string | null) {
-    return key ? `${env.apiUrl}/api/v1/media/${key}` : null;
+    if (!key) return null;
+    return key.startsWith('data:') ? key : `${env.apiUrl}/api/v1/media/${key}`;
   }
 
   async list(orgId: string, params: { page: number; pageSize: number; q?: string; status?: string }) {
@@ -178,6 +179,11 @@ export class EventsService {
       accessPasswordHash: undefined,
       hasPassword: Boolean(event.accessPasswordHash),
       bannerUrl: this.bannerUrl(event.bannerKey),
+      gallery: Array.isArray((event.settings as { gallery?: unknown } | null)?.gallery)
+        ? ((event.settings as { gallery: string[] }).gallery)
+            .map((g) => this.bannerUrl(g))
+            .filter(Boolean)
+        : [],
       mapUrl: this.adapters.maps.link({
         latitude: event.latitude,
         longitude: event.longitude,
@@ -316,23 +322,32 @@ export class EventsService {
       throw new BadRequestException('Poster image must be 5 MB or smaller');
     }
 
-    // Re-encode with sharp to validate image format and strip EXIF/unsafe payloads
+    const isServerless = process.env.VERCEL === '1';
     let processed: Buffer;
     try {
       processed = await sharp(file.buffer)
         .rotate()
-        .resize({ width: 1600, height: 900, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 84 })
+        .resize({
+          width: isServerless ? 1200 : 1600,
+          height: isServerless ? 750 : 900,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: isServerless ? 78 : 84 })
         .toBuffer();
     } catch {
       throw new BadRequestException('Unsupported or corrupted image file. Use PNG, JPG or WebP.');
     }
 
-    const key = `events/${orgId}/${eventId}/banner-${Date.now()}.webp`;
-    await this.adapters.storage.put(key, processed, 'image/webp');
+    const key = isServerless
+      ? `data:image/webp;base64,${processed.toString('base64')}`
+      : `events/${orgId}/${eventId}/banner-${Date.now()}.webp`;
 
-    if (existing.bannerKey) {
-      await this.adapters.storage.delete(existing.bannerKey).catch(() => {});
+    if (!isServerless) {
+      await this.adapters.storage.put(key, processed, 'image/webp');
+      if (existing.bannerKey && !existing.bannerKey.startsWith('data:')) {
+        await this.adapters.storage.delete(existing.bannerKey).catch(() => {});
+      }
     }
 
     await this.prisma.client.event.update({
@@ -350,6 +365,122 @@ export class EventsService {
     });
 
     return { bannerKey: key, bannerUrl: this.bannerUrl(key) };
+  }
+
+  async uploadGalleryPhoto(
+    orgId: string,
+    eventId: string,
+    actorId: string,
+    file: { buffer: Buffer; size: number; mimetype?: string } | undefined,
+    req: Request,
+  ) {
+    const existing = await this.prisma.client.event.findFirst({
+      where: { id: eventId, organizationId: orgId },
+    });
+    if (!existing) throw new NotFoundException('Event not found');
+    if (!file || !file.buffer?.length) {
+      throw new BadRequestException('Choose an image file to upload');
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      throw new BadRequestException('Photo must be 5 MB or smaller');
+    }
+
+    const currentSettings = (existing.settings ?? {}) as Record<string, unknown>;
+    const currentGallery = Array.isArray(currentSettings.gallery)
+      ? (currentSettings.gallery as string[])
+      : [];
+    if (currentGallery.length >= 6) {
+      throw new BadRequestException('Maximum 6 sample pictures per event');
+    }
+
+    let processed: Buffer;
+    try {
+      processed = await sharp(file.buffer)
+        .rotate()
+        .resize({ width: 900, height: 600, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 76 })
+        .toBuffer();
+    } catch {
+      throw new BadRequestException('Unsupported or corrupted image file. Use PNG, JPG or WebP.');
+    }
+
+    const isServerless = process.env.VERCEL === '1';
+    const itemKey = isServerless
+      ? `data:image/webp;base64,${processed.toString('base64')}`
+      : `events/${orgId}/${eventId}/gallery-${Date.now()}.webp`;
+
+    if (!isServerless) {
+      await this.adapters.storage.put(itemKey, processed, 'image/webp');
+    }
+
+    const nextGallery = [...currentGallery, itemKey];
+    await this.prisma.client.event.update({
+      where: { id: existing.id },
+      data: {
+        settings: { ...currentSettings, gallery: nextGallery } as object,
+      },
+    });
+
+    await this.audit.log({
+      organizationId: orgId,
+      actorId,
+      action: 'event.gallery.add',
+      entity: 'Event',
+      entityId: existing.id,
+      data: { count: nextGallery.length },
+      req,
+    });
+
+    return {
+      gallery: nextGallery.map((g) => this.bannerUrl(g)),
+    };
+  }
+
+  async deleteGalleryPhoto(
+    orgId: string,
+    eventId: string,
+    index: number,
+    actorId: string,
+    req: Request,
+  ) {
+    const existing = await this.prisma.client.event.findFirst({
+      where: { id: eventId, organizationId: orgId },
+    });
+    if (!existing) throw new NotFoundException('Event not found');
+
+    const currentSettings = (existing.settings ?? {}) as Record<string, unknown>;
+    const currentGallery = Array.isArray(currentSettings.gallery)
+      ? (currentSettings.gallery as string[])
+      : [];
+    if (index < 0 || index >= currentGallery.length) {
+      throw new NotFoundException('Gallery photo not found');
+    }
+
+    const removed = currentGallery[index];
+    if (removed && !removed.startsWith('data:')) {
+      await this.adapters.storage.delete(removed).catch(() => {});
+    }
+    const nextGallery = currentGallery.filter((_, i) => i !== index);
+    await this.prisma.client.event.update({
+      where: { id: existing.id },
+      data: {
+        settings: { ...currentSettings, gallery: nextGallery } as object,
+      },
+    });
+
+    await this.audit.log({
+      organizationId: orgId,
+      actorId,
+      action: 'event.gallery.remove',
+      entity: 'Event',
+      entityId: existing.id,
+      data: { remaining: nextGallery.length },
+      req,
+    });
+
+    return {
+      gallery: nextGallery.map((g) => this.bannerUrl(g)),
+    };
   }
 
   // ───────────── Sessions ─────────────

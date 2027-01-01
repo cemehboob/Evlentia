@@ -98,6 +98,31 @@ export class EventsController {
     return this.events.uploadBanner(orgId, eventId, ctx.user.id, file, req);
   }
 
+  @Post(':eventId/gallery')
+  @OrgRoles('OWNER', 'ADMIN', 'MANAGER')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  uploadGalleryPhoto(
+    @Param('orgId') orgId: string,
+    @Param('eventId') eventId: string,
+    @CurrentAuth() ctx: AuthContext,
+    @UploadedFile() file: { buffer: Buffer; size: number; mimetype?: string } | undefined,
+    @Req() req: Request,
+  ) {
+    return this.events.uploadGalleryPhoto(orgId, eventId, ctx.user.id, file, req);
+  }
+
+  @Delete(':eventId/gallery/:index')
+  @OrgRoles('OWNER', 'ADMIN', 'MANAGER')
+  deleteGalleryPhoto(
+    @Param('orgId') orgId: string,
+    @Param('eventId') eventId: string,
+    @Param('index') index: string,
+    @CurrentAuth() ctx: AuthContext,
+    @Req() req: Request,
+  ) {
+    return this.events.deleteGalleryPhoto(orgId, eventId, Number(index), ctx.user.id, req);
+  }
+
   @Post(':eventId/sessions')
   @OrgRoles('OWNER', 'ADMIN', 'MANAGER')
   addSession(
