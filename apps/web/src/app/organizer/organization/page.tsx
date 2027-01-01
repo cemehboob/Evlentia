@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'next/navigation';
 import { formatMoney } from '@eventora/contracts';
 import { OrganizerShell } from '@/components/shell';
@@ -48,6 +49,7 @@ function OrgSettingsContent() {
 
   // Organization logo & Ticket License Wallet state
   const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
+  const [showReceiptPreview, setShowReceiptPreview] = useState(false);
   const [licenseData, setLicenseData] = useState<any>(null);
   const [customCount, setCustomCount] = useState('500');
   const [customQuote, setCustomQuote] = useState<any>(null);
@@ -286,27 +288,172 @@ function OrgSettingsContent() {
                 PDF receipt, tax invoice, and printable digital pass.
               </p>
             </div>
-            <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-[var(--ev-border)] bg-[var(--ev-surface)]">
+            <button
+              type="button"
+              onClick={() => setShowReceiptPreview(true)}
+              className="w-full flex items-center justify-between gap-4 p-4 rounded-xl border border-[var(--ev-border)] bg-[var(--ev-surface)] hover:border-[var(--ev-blue)] hover:ring-1 hover:ring-[var(--ev-blue)]/40 transition text-left cursor-pointer"
+              title="Click to preview full sample receipt template"
+            >
               <img
                 src="/EvlentiaLogo.png"
                 alt="Evlentia"
-                className="h-9 w-auto bg-white rounded px-1.5 py-0.5 border"
+                className="h-9 w-auto bg-white rounded px-1.5 py-0.5 border shrink-0"
               />
-              <span className="text-[10px] uppercase tracking-wider text-[var(--ev-muted)]">
-                Receipt Header Preview
+              <span className="text-center">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--ev-blue)] underline underline-offset-2">
+                  Receipt Header Preview
+                </span>
+                <span className="block text-[10px] text-[var(--ev-muted)] mt-0.5">
+                  Click to view sample receipt
+                </span>
               </span>
               {logoPreviewUrl ? (
                 <img
                   src={logoPreviewUrl}
                   alt={org.name}
-                  className="h-10 max-w-[140px] object-contain bg-white rounded-lg px-2 py-1 border-2 border-white ring-1 ring-white/40 shadow-sm"
+                  className="h-10 max-w-[140px] object-contain bg-white rounded-lg px-2 py-1 border-2 border-white ring-1 ring-white/40 shadow-sm shrink-0"
                 />
               ) : (
-                <span className="text-xs font-semibold text-[var(--ev-muted)]">
+                <span className="text-xs font-semibold text-[var(--ev-muted)] shrink-0">
                   Your logo here
                 </span>
               )}
-            </div>
+            </button>
+
+            {showReceiptPreview &&
+              typeof document !== 'undefined' &&
+              createPortal(
+                <div
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 overflow-y-auto"
+                  onClick={() => setShowReceiptPreview(false)}
+                >
+                  <div
+                    className="w-full max-w-xl rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 overflow-hidden my-auto"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {/* Modal top bar */}
+                    <div className="bg-[#0B2472] text-white px-5 py-3 flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider">
+                        Sample Co-Branded Attendee Receipt Preview
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowReceiptPreview(false)}
+                        className="text-white/80 hover:text-white text-sm font-bold px-2 py-0.5 rounded"
+                      >
+                        ✕ Close
+                      </button>
+                    </div>
+
+                    {/* Dual-Corner Co-Branded Receipt Paper */}
+                    <div className="p-6 space-y-5">
+                      {/* Dual-Corner Logo Header */}
+                      <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">
+                        <div className="flex items-center gap-2">
+                          <img
+                            src="/EvlentiaLogo.png"
+                            alt="Evlentia"
+                            className="h-10 w-auto object-contain rounded border border-slate-200 bg-white p-1"
+                          />
+                        </div>
+                        <div className="text-right">
+                          {logoPreviewUrl ? (
+                            <img
+                              src={logoPreviewUrl}
+                              alt={org.name}
+                              className="h-11 max-w-[160px] object-contain rounded border border-slate-200 bg-white p-1 ml-auto"
+                            />
+                          ) : (
+                            <div className="inline-block px-3 py-1.5 rounded border border-dashed border-slate-300 text-xs font-bold text-slate-600">
+                              {org.name}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Receipt Title & Metadata */}
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <p className="text-lg font-extrabold text-[#0B2472]">
+                            OFFICIAL TICKET RECEIPT
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Hosted by <strong className="text-slate-800">{org.name}</strong>
+                          </p>
+                        </div>
+                        <div className="text-right text-xs space-y-0.5">
+                          <p>
+                            <span className="text-slate-500">Receipt #:</span>{' '}
+                            <span className="font-mono font-bold">EVL-RCPT-2027-0001</span>
+                          </p>
+                          <p>
+                            <span className="text-slate-500">Date:</span>{' '}
+                            {new Date().toLocaleDateString()}
+                          </p>
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                            PAID · CONFIRMED
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Sample Event & Attendee Box */}
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 grid sm:grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <p className="text-[10px] uppercase font-bold text-slate-400">Event</p>
+                          <p className="font-bold text-slate-900 mt-0.5">
+                            Sample Annual Summit 2027
+                          </p>
+                          <p className="text-slate-500">15 Mar 2027 · 09:00 – 17:00 UTC</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] uppercase font-bold text-slate-400">Attendee</p>
+                          <p className="font-bold text-slate-900 mt-0.5">Alex Rivera</p>
+                          <p className="text-slate-500 font-mono">Pass Ref: EVR-SAMPLE01</p>
+                        </div>
+                      </div>
+
+                      {/* Line Items Table */}
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 text-left">
+                            <th className="py-2">Ticket Category</th>
+                            <th className="py-2 text-center">Qty</th>
+                            <th className="py-2 text-right">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="border-b border-slate-100">
+                            <td className="py-2.5 font-medium text-slate-800">VIP Pass</td>
+                            <td className="py-2.5 text-center">1</td>
+                            <td className="py-2.5 text-right font-semibold">
+                              {formatMoney(org.currency === 'BHD' || org.currency === 'KWD' || org.currency === 'OMR' ? 25000 : 2500, org.currency)}
+                            </td>
+                          </tr>
+                        </tbody>
+                        <tfoot>
+                          <tr>
+                            <td colSpan={2} className="pt-3 font-bold text-right text-slate-700">
+                              Total Paid ({org.currency})
+                            </td>
+                            <td className="pt-3 text-right font-extrabold text-sm text-[#0B2472]">
+                              {formatMoney(org.currency === 'BHD' || org.currency === 'KWD' || org.currency === 'OMR' ? 25000 : 2500, org.currency)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+
+                      {/* Sample Footer */}
+                      <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-3 text-[11px] text-slate-500">
+                        <span>Verified by Evlentia Ed25519 QR Security</span>
+                        <span className="font-semibold text-slate-700">
+                          Evlentia × {org.name}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>,
+                document.body,
+              )}
             <div className="flex flex-wrap items-center gap-3">
               <label className="ev-btn-primary cursor-pointer inline-flex items-center gap-2 text-xs">
                 <span>Choose Logo File</span>
