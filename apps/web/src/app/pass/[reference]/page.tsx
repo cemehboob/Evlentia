@@ -41,6 +41,19 @@ interface PassData {
     cashInstructions: string | null;
     qrImageUrl: string | null;
   } | null;
+  passes?: {
+    ticketId: string;
+    serial: string;
+    categoryName: string;
+    admitCount: number;
+    ticketStatus: string;
+    paymentMethod: string;
+    paymentStatus: string;
+    totalMinor: number;
+    currency: string;
+    cashInstructions: string | null;
+    qrImageUrl: string | null;
+  }[];
 }
 
 interface VerificationGate {
@@ -349,22 +362,59 @@ export default function DigitalPassPage() {
                 </div>
               )}
 
-              {data.pass?.qrImageUrl && (
-                <div className="flex flex-col items-center space-y-3 py-2">
-                  <div className="p-3 bg-white rounded-2xl border border-[var(--ev-border)] shadow-sm">
-                    <img
-                      src={data.pass.qrImageUrl}
-                      alt={`QR code for pass ${data.pass.serial}`}
-                      className="w-56 h-56"
-                    />
+              {/* Render EVERY issued pass separately (different categories always get separate QR passes) */}
+              {(() => {
+                const allPasses =
+                  data.passes && data.passes.length > 0
+                    ? data.passes
+                    : data.pass
+                      ? [data.pass]
+                      : [];
+                return (
+                  <div className="space-y-4">
+                    {allPasses.length > 1 && (
+                      <div className="rounded-xl bg-[var(--ev-blue)]/10 border border-[var(--ev-blue)]/30 px-3.5 py-2 text-xs font-semibold text-[var(--ev-blue)] text-center">
+                        {allPasses.length} Separate Passes Issued for this Booking
+                      </div>
+                    )}
+                    {allPasses.map((p, idx) => (
+                      <div
+                        key={p.ticketId || p.serial || idx}
+                        className="rounded-2xl border border-[var(--ev-border)] bg-[var(--ev-surface)]/50 p-4 flex flex-col items-center space-y-2.5"
+                      >
+                        <div className="w-full flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-[var(--ev-blue)]">
+                            {p.categoryName} (Admits {p.admitCount})
+                          </span>
+                          <span className="font-mono font-bold">{p.serial}</span>
+                        </div>
+                        {p.qrImageUrl && (
+                          <div className="p-2.5 bg-white rounded-2xl border border-[var(--ev-border)] shadow-sm">
+                            <img
+                              src={p.qrImageUrl}
+                              alt={`QR code for pass ${p.serial}`}
+                              className="w-48 h-48"
+                            />
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-2 justify-center items-center">
+                          <StatusBadge status={p.ticketStatus} />
+                          <StatusBadge status={p.paymentStatus} />
+                          {p.qrImageUrl && (
+                            <a
+                              href={p.qrImageUrl}
+                              download={`pass-${p.serial}.png`}
+                              className="text-xs font-semibold text-[var(--ev-blue)] hover:underline ml-1"
+                            >
+                              Download PNG
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                  <p className="font-mono text-sm font-bold tracking-wider">{data.pass.serial}</p>
-                  <div className="flex flex-wrap gap-2 justify-center">
-                    <StatusBadge status={data.pass.ticketStatus} />
-                    <StatusBadge status={data.pass.paymentStatus} />
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               <dl className="grid grid-cols-2 gap-3 text-sm border-t border-[var(--ev-border)] pt-4">
                 <div>

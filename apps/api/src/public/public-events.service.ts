@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -745,34 +746,65 @@ export class PublicEventsService {
         },
       });
 
-      const prefix = category.name
-        .replace(/[^A-Za-z0-9]/g, '')
-        .toUpperCase()
-        .slice(0, 3)
-        .padEnd(2, 'X');
-      const ticketCount = await tx.ticket.count({ where: { eventId: event.id } });
-      const serial = `${prefix}-${String(ticketCount + 1).padStart(4, '0')}`;
+      // Issue separate tickets per category (different categories like Standard & VIP NEVER merge).
+      // Within the same category, honor organizer's ticketIssuanceMode:
+      //   - INDIVIDUAL (default): 1 QR ticket per unit purchased
+      //   - COLLECTIVE_PER_CATEGORY: 1 group QR ticket per category with admits = admitCount * qty
+      const issuanceMode = regSettings.ticketIssuanceMode ?? 'INDIVIDUAL';
+      let runningTicketSeq = await tx.ticket.count({ where: { eventId: event.id } });
+      const issuedTickets: {
+        ticket: { id: string; serial: string; admitCount: number; status: string };
+        categoryName: string;
+        qrToken: string;
+      }[] = [];
 
-      const ticket = await tx.ticket.create({
-        data: {
-          eventId: event.id,
-          categoryId: category.id,
-          attendeeId: attendee.id,
-          orderItemId: order.items[0].id,
-          serial,
-          admitCount: totalAdmitCount,
-          reentryPolicy: 'NONE',
-          mode: 'STATIC',
-          status: ticketStatus,
-          credentials: {
-            create: {
-              id: credentialId,
-              tokenHash: sha256(qrToken),
-              version: 1,
+      for (let idx = 0; idx < cartLines.length; idx += 1) {
+        const line = cartLines[idx];
+        const orderItem = order.items[idx] ?? order.items[0];
+        const prefix = line.category.name
+          .replace(/[^A-Za-z0-9]/g, '')
+          .toUpperCase()
+          .slice(0, 3)
+          .padEnd(2, 'X');
+
+        const ticketsToCreate = issuanceMode === 'COLLECTIVE_PER_CATEGORY' ? 1 : line.quantity;
+        const admitPerTicket =
+          issuanceMode === 'COLLECTIVE_PER_CATEGORY'
+            ? line.category.admitCount * line.quantity
+            : line.category.admitCount;
+
+        for (let t = 0; t < ticketsToCreate; t += 1) {
+          runningTicketSeq += 1;
+          const serial = `${prefix}-${String(runningTicketSeq).padStart(4, '0')}`;
+          const credId = crypto.randomUUID();
+          const tok = signQrToken(credId, 1);
+          const createdTicket = await tx.ticket.create({
+            data: {
+              eventId: event.id,
+              categoryId: line.category.id,
+              attendeeId: attendee.id,
+              orderItemId: orderItem.id,
+              serial,
+              admitCount: admitPerTicket,
+              reentryPolicy: 'NONE',
+              mode: 'STATIC',
+              status: ticketStatus,
+              credentials: {
+                create: {
+                  id: credId,
+                  tokenHash: sha256(tok),
+                  version: 1,
+                },
+              },
             },
-          },
-        },
-      });
+          });
+          issuedTickets.push({
+            ticket: createdTicket,
+            categoryName: line.category.name,
+            qrToken: tok,
+          });
+        }
+      }
 
       // Auto-mark event SOLD_OUT if capacity just reached
       if (lockedEvent.capacity !== null) {
@@ -787,15 +819,25 @@ export class PublicEventsService {
       return {
         attendee,
         order,
-        ticket,
-        category: { ...category, name: passSummaryLabel },
+        ticket: issuedTickets[0].ticket,
+        issuedTickets,
+        category: { ...category, name: issuedTickets[0].categoryName },
         totalQuantity,
         paymentMethod,
         paymentStatus,
       };
     });
 
-    const { attendee: result, order, ticket, category, totalQuantity, paymentMethod, paymentStatus } = txResult;
+    const {
+      attendee: result,
+      order,
+      ticket,
+      issuedTickets,
+      category,
+      totalQuantity,
+      paymentMethod,
+      paymentStatus,
+    } = txResult;
 
     // Enforce organizer ticket-count license quota (controlled by Admin)
     await this.licenses.consumeTicketsForCheckout(
@@ -805,19 +847,47 @@ export class PublicEventsService {
       result.reference,
     );
 
-    // Generate QR PNG image and store it so it can be embedded in email, pass page, and downloads
-    const qrPng = await QRCode.toBuffer(qrToken, {
-      type: 'png',
-      width: 420,
-      margin: 2,
-      color: { dark: '#0B2472', light: '#FFFFFF' },
-    });
-    const qrKey = `passes/${event.id}/${ticket.id}.png`;
-    await this.adapters.storage.put(qrKey, qrPng, 'image/png');
-    const qrImageUrl = `${env.apiUrl}/api/v1/media/${qrKey}?sig=${encodeURIComponent(signMediaToken(qrKey))}`;
-    const qrDataUrl = `data:image/png;base64,${qrPng.toString('base64')}`;
     const passToken = signPassAccessToken(result.reference);
     const passUrl = `${env.webUrl}/pass/${result.reference}?t=${encodeURIComponent(passToken)}`;
+
+    // Generate QR PNG image for EVERY issued ticket
+    const passPayloads = await Promise.all(
+      issuedTickets.map(async (item) => {
+        const png = await QRCode.toBuffer(item.qrToken, {
+          type: 'png',
+          width: 420,
+          margin: 2,
+          color: { dark: '#0B2472', light: '#FFFFFF' },
+        });
+        const key = `passes/${event.id}/${item.ticket.id}.png`;
+        await this.adapters.storage.put(key, png, 'image/png').catch(() => {});
+        const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
+        const imageUrl =
+          process.env.VERCEL === '1'
+            ? dataUrl
+            : `${env.apiUrl}/api/v1/media/${key}?sig=${encodeURIComponent(signMediaToken(key))}`;
+        return {
+          ticketId: item.ticket.id,
+          serial: item.ticket.serial,
+          categoryName: item.categoryName,
+          admitCount: item.ticket.admitCount,
+          ticketStatus: item.ticket.status,
+          paymentMethod,
+          paymentStatus,
+          totalMinor: order.totalMinor,
+          currency: order.currency,
+          cashInstructions: paymentMethod === 'CASH' ? paySettings.cashInstructions : null,
+          qrDataUrl: dataUrl,
+          qrImageUrl: imageUrl,
+          passUrl,
+          pngBuffer: png,
+        };
+      }),
+    );
+
+    const primaryPass = passPayloads[0];
+    const qrDataUrl = primaryPass.qrDataUrl;
+    const qrImageUrl = primaryPass.qrImageUrl;
 
     const amountDisplay =
       order.totalMinor > 0 ? formatMoney(order.totalMinor, order.currency) : 'FREE';
@@ -828,7 +898,7 @@ export class PublicEventsService {
           ? `Payment: ${amountDisplay} — PAID (Online Sandbox)`
           : 'Payment: FREE';
 
-    // Send confirmation email with BOTH QR Pass PNG and .ics calendar invite
+    // Send confirmation email with ALL QR Pass PNGs and .ics calendar invite
     if (result.email) {
       const ics = buildIcs(
         result.registrations.map((r) => ({
@@ -841,33 +911,40 @@ export class PublicEventsService {
           organizerName: event.organization.name,
         })),
       );
+      const ticketSummaryLines = passPayloads.map(
+        (p) => `  • ${p.serial} — ${p.categoryName} (Admits ${p.admitCount})`,
+      );
       await this.queue.sendEmail({
         to: result.email,
-        subject: `Your QR Pass: ${event.title} (${ticket.serial})`,
+        subject:
+          passPayloads.length > 1
+            ? `Your ${passPayloads.length} QR Passes: ${event.title} (${result.reference})`
+            : `Your QR Pass: ${event.title} (${ticket.serial})`,
         text: [
           `Hello ${result.name},`,
           '',
-          `Your pass for ${event.title} is ready.`,
-          `Pass Serial: ${ticket.serial}`,
+          passPayloads.length > 1
+            ? `Your ${passPayloads.length} separate passes for ${event.title} are ready:`
+            : `Your pass for ${event.title} is ready:`,
+          ...ticketSummaryLines,
           `Reference: ${result.reference}`,
-          `Ticket: ${category.name} × ${quantity} (Admits ${ticket.admitCount})`,
           paymentLine,
           `When: ${formatRange(event.startsAt, event.endsAt, event.timezone)}`,
           event.venueName ? `Where: ${event.venueName}` : '',
           `Sessions: ${result.registrations.map((r) => r.session.name).join(', ')}`,
           '',
-          `Open your digital QR pass anytime: ${passUrl}`,
+          `Open all your digital QR passes anytime: ${passUrl}`,
           '',
-          'Your QR pass image (PNG) and calendar invite (.ics) are attached to this email.',
+          'Each QR pass image (PNG) and calendar invite (.ics) are attached to this email.',
         ]
           .filter(Boolean)
           .join('\n'),
         attachments: [
-          {
-            filename: `pass-${ticket.serial}.png`,
+          ...passPayloads.map((p) => ({
+            filename: `pass-${p.serial}.png`,
             contentType: 'image/png',
-            content: qrPng.toString('base64'),
-          },
+            content: p.pngBuffer.toString('base64'),
+          })),
           {
             filename: `${event.slug}.ics`,
             contentType: 'text/calendar; charset=utf-8',
@@ -926,6 +1003,7 @@ export class PublicEventsService {
         passUrl,
         passToken,
       },
+      passes: passPayloads.map(({ pngBuffer: _png, ...rest }) => rest),
       event: {
         id: event.id,
         title: event.title,
@@ -1140,6 +1218,46 @@ export class PublicEventsService {
               : null,
           }
         : null,
+      passes: await Promise.all(
+        attendee.tickets.map(async (t) => {
+          const tQrKey = `passes/${attendee.eventId}/${t.id}.png`;
+          let tQrUrl = `${env.apiUrl}/api/v1/media/${tQrKey}?sig=${encodeURIComponent(signMediaToken(tQrKey))}`;
+          // On Vercel serverless, regenerate inline QR data URL from the ticket's active credential
+          // so QR codes never 404 across ephemeral containers
+          if (process.env.VERCEL === '1') {
+            const activeCred = await this.prisma.client.ticketCredential.findFirst({
+              where: { ticketId: t.id, revokedAt: null },
+              orderBy: { version: 'desc' },
+            });
+            if (activeCred) {
+              const tok = signQrToken(activeCred.id, activeCred.version);
+              const png = await QRCode.toBuffer(tok, {
+                type: 'png',
+                width: 420,
+                margin: 2,
+                color: { dark: '#0B2472', light: '#FFFFFF' },
+              });
+              tQrUrl = `data:image/png;base64,${png.toString('base64')}`;
+            }
+          }
+          return {
+            ticketId: t.id,
+            serial: t.serial,
+            categoryName: t.category.name,
+            admitCount: t.admitCount,
+            ticketStatus: t.status,
+            paymentMethod: payment?.provider ?? 'FREE',
+            paymentStatus: payment?.status ?? 'PAID',
+            totalMinor: order?.totalMinor ?? 0,
+            currency: order?.currency ?? attendee.event.currency,
+            cashInstructions:
+              payment?.provider === 'CASH'
+                ? (paySettings?.cashInstructions ?? 'Pay in cash at the venue desk upon arrival.')
+                : null,
+            qrImageUrl: tQrUrl,
+          };
+        }),
+      ),
     };
   }
 

@@ -64,6 +64,9 @@ function WizardContent() {
 
   const [capacity, setCapacity] = useState('');
   const [duplicateRule, setDuplicateRule] = useState<DuplicateRule>('EMAIL');
+  const [ticketIssuanceMode, setTicketIssuanceMode] = useState<
+    'INDIVIDUAL' | 'COLLECTIVE_PER_CATEGORY'
+  >('INDIVIDUAL');
   const [visibility, setVisibility] = useState<EventVisibility>('PUBLIC');
   const [accessPassword, setAccessPassword] = useState('');
   const [policies, setPolicies] = useState('');
@@ -169,7 +172,7 @@ function WizardContent() {
           policies: policies || null,
           visibility,
           accessPassword: visibility === 'PASSWORD' ? accessPassword : null,
-          registration: { duplicateRule },
+          registration: { duplicateRule, ticketIssuanceMode },
           payment: { allowCash, allowOnline },
         },
       });
@@ -588,6 +591,33 @@ function WizardContent() {
                 />
                 Allow Online payment
               </label>
+            </div>
+
+            <div className="pt-2 space-y-1.5">
+              <label htmlFor="w-issuance" className="block text-sm font-medium">
+                Ticket Issuance Mode
+              </label>
+              <select
+                id="w-issuance"
+                className="ev-input text-sm"
+                value={ticketIssuanceMode}
+                onChange={(e) =>
+                  setTicketIssuanceMode(
+                    e.target.value as 'INDIVIDUAL' | 'COLLECTIVE_PER_CATEGORY',
+                  )
+                }
+              >
+                <option value="INDIVIDUAL">
+                  Individual ticket per attendee (separate QR for every ticket — recommended)
+                </option>
+                <option value="COLLECTIVE_PER_CATEGORY">
+                  Collective ticket per category (group QR per tier; Standard &amp; VIP always separate)
+                </option>
+              </select>
+              <p className="text-xs text-[var(--ev-muted)]">
+                Different pass categories (e.g. Standard Pass vs VIP Pass) are always issued as
+                separate QR tickets.
+              </p>
             </div>
           </div>
 

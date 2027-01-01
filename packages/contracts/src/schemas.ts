@@ -160,6 +160,7 @@ export const verificationRequestSchema = z.object({
 
 export const registrationSettingsSchema = z.object({
   duplicateRule: z.enum(DUPLICATE_RULES).default('EMAIL'),
+  ticketIssuanceMode: z.enum(['INDIVIDUAL', 'COLLECTIVE_PER_CATEGORY']).default('INDIVIDUAL'),
   requireEmail: z.boolean().default(true),
   requireMobile: z.boolean().default(false),
   requireAccount: z.boolean().default(false),
