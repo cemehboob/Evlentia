@@ -1640,7 +1640,7 @@ export class PublicEventsService {
 
     const matching = isEmail
       ? await this.prisma.client.attendee.findFirst({
-          where: { email: normalizedEmail! },
+          where: { email: { equals: normalizedEmail!, mode: 'insensitive' } },
           select: { email: true, mobile: true },
         })
       : await this.prisma.client.attendee.findFirst({
@@ -1698,8 +1698,13 @@ export class PublicEventsService {
     }
 
     const isEmail = challenge.target.includes('@');
+    const targetDigits = !isEmail ? this.normalizeDigits(challenge.target) : '';
     const rows = await this.prisma.client.attendee.findMany({
-      where: isEmail ? { email: challenge.target } : { mobile: challenge.target },
+      where: isEmail
+        ? { email: { equals: challenge.target, mode: 'insensitive' } }
+        : targetDigits.length >= 7
+          ? { mobile: { contains: targetDigits.slice(-7) } }
+          : { mobile: challenge.target },
       include: {
         event: {
           select: {
@@ -1717,13 +1722,37 @@ export class PublicEventsService {
         tickets: {
           include: {
             category: { select: { name: true } },
-            orderItem: { include: { order: { include: { payments: true } } } },
+            orderItem: {
+              include: {
+                order: {
+                  include: {
+                    payments: true,
+                  },
+                },
+              },
+            },
           },
         },
       },
       orderBy: { createdAt: 'desc' },
-      take: 30,
+      take: 50,
     });
+
+    const orderIds = rows
+      .map((r) => r.tickets[0]?.orderItem?.order?.id)
+      .filter((id): id is string => Boolean(id));
+    const proofs = orderIds.length
+      ? await this.prisma.client.paymentProof.findMany({
+          where: { orderId: { in: orderIds } },
+          orderBy: { createdAt: 'desc' },
+        })
+      : [];
+    const latestProofByOrder = new Map<string, (typeof proofs)[number]>();
+    for (const p of proofs) {
+      if (p.orderId && !latestProofByOrder.has(p.orderId)) {
+        latestProofByOrder.set(p.orderId, p);
+      }
+    }
 
     return {
       ok: true,
@@ -1731,24 +1760,63 @@ export class PublicEventsService {
         const ticket = r.tickets[0] ?? null;
         const order = ticket?.orderItem?.order ?? null;
         const payment = order?.payments[0] ?? null;
+        const latestProof = order ? (latestProofByOrder.get(order.id) ?? null) : null;
         const passToken = signPassAccessToken(r.reference);
         const passSessionToken = signPassSessionToken(r.reference);
+
+        const isRejected =
+          latestProof?.status === 'REJECTED' ||
+          payment?.status === 'REJECTED' ||
+          payment?.status === 'FAILED' ||
+          r.status === 'CANCELLED' ||
+          ticket?.status === 'CANCELLED' ||
+          ticket?.status === 'REVOKED';
+        const isPending =
+          !isRejected &&
+          (order?.status === 'PENDING_VERIFICATION' ||
+            order?.status === 'PENDING_CASH' ||
+            ticket?.status === 'PENDING_PAYMENT' ||
+            payment?.status === 'PENDING' ||
+            payment?.status === 'PENDING_CASH' ||
+            ['UPLOADED', 'AI_RUNNING', 'PENDING_REVIEW', 'NEEDS_INFO'].includes(
+              latestProof?.status ?? '',
+            ));
+        const summaryStatus: 'ACCEPTED' | 'PENDING' | 'REJECTED' = isRejected
+          ? 'REJECTED'
+          : isPending
+            ? 'PENDING'
+            : 'ACCEPTED';
+
         return {
           reference: r.reference,
           name: r.name,
           status: r.status,
+          summaryStatus,
+          orderStatus: order?.status ?? null,
           createdAt: r.createdAt,
           passToken,
           passSessionToken,
           passUrl: `${env.webUrl}/pass/${r.reference}?t=${encodeURIComponent(passToken)}`,
           event: r.event,
+          paymentProof: latestProof
+            ? {
+                status: latestProof.status,
+                matchResult: latestProof.matchResult,
+                enteredReference: latestProof.enteredReference,
+                reviewNote: latestProof.reviewNote ?? null,
+                reviewedAt: latestProof.reviewedAt ?? null,
+              }
+            : null,
           pass: ticket
             ? {
                 serial: ticket.serial,
                 categoryName: ticket.category.name,
-                ticketStatus: ticket.status,
+                ticketStatus: isRejected && latestProof?.status === 'REJECTED' ? 'REJECTED' : ticket.status,
                 paymentMethod: payment?.provider ?? 'FREE',
-                paymentStatus: payment?.status ?? 'PAID',
+                paymentStatus:
+                  latestProof?.status === 'REJECTED'
+                    ? 'REJECTED'
+                    : (payment?.status ?? 'PAID'),
                 totalMinor: order?.totalMinor ?? 0,
                 currency: order?.currency ?? 'USD',
               }

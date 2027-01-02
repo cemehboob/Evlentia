@@ -1142,6 +1142,13 @@ export class PaymentProofService {
       },
     });
 
+    if (proof.orderId) {
+      await this.prisma.client.payment.updateMany({
+        where: { orderId: proof.orderId, status: { in: ['PENDING', 'PENDING_CASH'] } },
+        data: { status: 'REJECTED' },
+      });
+    }
+
     await this.audit.log({
       organizationId,
       actorId,
