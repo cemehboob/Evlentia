@@ -20,6 +20,7 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
 
   const [cameraOn, setCameraOn] = useState(false);
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
+  const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
   const [cameraNote, setCameraNote] = useState<string | null>(null);
   const [scanFlash, setScanFlash] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -39,8 +40,6 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
     setCameraOn(false);
     setStarting(false);
   }, []);
-
-  useEffect(() => () => stopCamera(), [stopCamera]);
 
   const decodeCanvas = (ctx: CanvasRenderingContext2D, w: number, h: number): string | null => {
     const imgData = ctx.getImageData(0, 0, w, h);
@@ -67,8 +66,8 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
     }
   }, []);
 
-  const startCameraWithFacing = useCallback(
-    async (targetFacing: 'environment' | 'user') => {
+  const startCamera = useCallback(
+    async (preferredFacing: 'environment' | 'user' = 'environment') => {
       stopCamera();
       setCameraNote(null);
       setStarting(true);
@@ -76,17 +75,17 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         setStarting(false);
         setCameraNote(
-          'Camera API unavailable in this browser (HTTPS required on mobile). You can still upload a QR photo or enter the serial below.',
+          'Camera API unavailable in this browser (HTTPS required on mobile). You can still scan from a photo or enter the serial below.',
         );
         return;
       }
 
-      // Waterfall constraints for maximum iOS Safari / Android Chrome / Desktop compatibility
+      // Waterfall constraints: prefer rear camera on mobile, seamlessly fall back to front/laptop webcam
       const attempts: MediaStreamConstraints[] = [
         {
           audio: false,
           video: {
-            facingMode: { exact: targetFacing },
+            facingMode: { exact: preferredFacing },
             width: { ideal: 1280 },
             height: { ideal: 720 },
           },
@@ -94,14 +93,14 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
         {
           audio: false,
           video: {
-            facingMode: { ideal: targetFacing },
+            facingMode: { ideal: preferredFacing },
             width: { ideal: 1280 },
             height: { ideal: 720 },
           },
         },
         {
           audio: false,
-          video: { facingMode: targetFacing },
+          video: { facingMode: preferredFacing },
         },
         { audio: false, video: true },
       ];
@@ -122,18 +121,34 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
         const msg = lastErr instanceof Error ? lastErr.message : '';
         setCameraNote(
           msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('denied')
-            ? 'Camera permission was denied. Allow camera access in your browser settings and try again.'
-            : `Unable to open ${targetFacing === 'environment' ? 'back' : 'selfie'} camera. Try switching cameras or scanning from a photo.`,
+            ? 'Camera permission was denied. Allow camera access in your browser settings and tap Start Camera Scan.'
+            : 'Camera unavailable on this device. You can scan from a photo or enter the ticket serial below.',
         );
         return;
       }
 
+      // Detect actual facing mode & whether device has multiple cameras (e.g. mobile front + back)
+      const trackSettings = stream.getVideoTracks()[0]?.getSettings?.();
+      const actualFacing: 'environment' | 'user' =
+        trackSettings?.facingMode === 'user'
+          ? 'user'
+          : trackSettings?.facingMode === 'environment'
+            ? 'environment'
+            : preferredFacing;
+
+      navigator.mediaDevices
+        .enumerateDevices?.()
+        .then((devices) => {
+          const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+          setHasMultipleCameras(videoInputs.length > 1);
+        })
+        .catch(() => {});
+
       streamRef.current = stream;
-      setFacing(targetFacing);
+      setFacing(actualFacing);
       setCameraOn(true);
       setStarting(false);
 
-      // Attach stream directly to the mounted <video> element
       const video = videoRef.current;
       if (video) {
         video.setAttribute('playsinline', 'true');
@@ -143,14 +158,13 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
         try {
           await video.play();
         } catch {
-          // Safari may resolve on loadedmetadata
           video.onloadedmetadata = () => {
             video.play().catch(() => {});
           };
         }
       }
 
-      // Continuous cross-browser QR decoding loop (works on iOS Safari, Android Chrome, Firefox, Desktop)
+      // Unified cross-browser QR decoding loop (handles both rear & selfie/mirrored frames automatically)
       let lastFrameAt = 0;
       const scanLoop = (ts: number) => {
         if (!streamRef.current) return;
@@ -162,7 +176,6 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
         const canvas = canvasRef.current;
         if (!v || !canvas || v.readyState < 2 || v.videoWidth === 0 || v.videoHeight === 0) return;
 
-        // Scale down large frames for fast, crisp mobile decoding (~720px max edge)
         const scale = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
         const w = Math.max(1, Math.round(v.videoWidth * scale));
         const h = Math.max(1, Math.round(v.videoHeight * scale));
@@ -178,8 +191,8 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
         ctx.drawImage(v, 0, 0, w, h);
         let found = decodeCanvas(ctx, w, h);
 
-        // 2. If front/selfie camera and not found, also try horizontally un-mirrored frame
-        if (!found && targetFacing === 'user') {
+        // 2. Also try horizontally flipped frame so mirrored/selfie views always decode
+        if (!found) {
           ctx.save();
           ctx.translate(w, 0);
           ctx.scale(-1, 1);
@@ -197,6 +210,12 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
     },
     [stopCamera, triggerScan],
   );
+
+  // Auto-enable camera QR scanner immediately when the Scan Ticket page opens
+  useEffect(() => {
+    void startCamera('environment');
+    return () => stopCamera();
+  }, [startCamera, stopCamera]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -243,7 +262,7 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
       {/* Hidden offscreen canvas for jsQR frame decoding */}
       <canvas ref={canvasRef} className="hidden" />
 
-      {/* Keep <video> always mounted so iOS Safari attaches srcObject inside the click gesture */}
+      {/* Live camera viewfinder (auto-started on page open) */}
       <div
         className={`relative rounded-xl overflow-hidden border border-[var(--ev-border)] bg-black aspect-[4/3] sm:aspect-video ${
           cameraOn ? 'block' : 'hidden'
@@ -267,43 +286,39 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
           />
         </div>
         <div className="absolute top-2.5 left-2.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white">
-          {facing === 'environment' ? '📷 Back Camera' : '🤳 Selfie Camera'} · Live QR Scan
+          📷 Live QR Scanner Active
         </div>
-      </div>
-
-      {!cameraOn ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={disabled || starting}
-            onClick={() => startCameraWithFacing('environment')}
-            className="ev-btn-secondary w-full text-xs sm:text-sm"
-          >
-            {starting && facing === 'environment' ? 'Opening...' : '📷 Back Camera QR Scan'}
-          </button>
-          <button
-            type="button"
-            disabled={disabled || starting}
-            onClick={() => startCameraWithFacing('user')}
-            className="ev-btn-secondary w-full text-xs sm:text-sm"
-          >
-            {starting && facing === 'user' ? 'Opening...' : '🤳 Selfie Camera QR Scan'}
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-2">
+        {hasMultipleCameras && (
           <button
             type="button"
             disabled={starting}
-            onClick={() => startCameraWithFacing(facing === 'environment' ? 'user' : 'environment')}
-            className="ev-btn-secondary w-full text-xs"
+            onClick={() => startCamera(facing === 'environment' ? 'user' : 'environment')}
+            title="Flip between rear and front camera"
+            className="absolute top-2.5 right-2.5 rounded-full bg-black/70 hover:bg-black/90 px-3 py-1 text-[11px] font-semibold text-white border border-white/25 transition"
           >
-            🔄 Switch to {facing === 'environment' ? 'Selfie' : 'Back'} Camera
+            🔄 Flip Camera
           </button>
-          <button type="button" onClick={stopCamera} className="ev-btn-secondary w-full text-xs">
-            ✕ Stop Camera
-          </button>
-        </div>
+        )}
+      </div>
+
+      {/* Single toggle button: Stop Camera Scan when on, Start Camera Scan when off */}
+      {cameraOn ? (
+        <button
+          type="button"
+          onClick={stopCamera}
+          className="ev-btn-secondary w-full text-xs sm:text-sm"
+        >
+          ⏹ Stop Camera Scan
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled || starting}
+          onClick={() => startCamera(facing)}
+          className="ev-btn-secondary w-full text-xs sm:text-sm"
+        >
+          {starting ? 'Starting Camera Scanner...' : '📷 Start Camera Scan'}
+        </button>
       )}
 
       <div className="flex items-center justify-between gap-2 text-xs">
