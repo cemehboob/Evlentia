@@ -15,6 +15,7 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
   const rafRef = useRef<number | null>(null);
   const lastScanRef = useRef<{ val: string; at: number }>({ val: '', at: 0 });
   const busyRef = useRef(false);
+  const detectingRef = useRef(false);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
 
@@ -37,13 +38,21 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    detectingRef.current = false;
     setCameraOn(false);
     setStarting(false);
   }, []);
 
-  const decodeCanvas = (ctx: CanvasRenderingContext2D, w: number, h: number): string | null => {
+  const decodeCanvas = (
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    attemptBoth = false,
+  ): string | null => {
     const imgData = ctx.getImageData(0, 0, w, h);
-    const decoded = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+    const decoded = jsQR(imgData.data, w, h, {
+      inversionAttempts: attemptBoth ? 'attemptBoth' : 'dontInvert',
+    });
     return decoded?.data?.trim() || null;
   };
 
@@ -51,14 +60,14 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
     const now = Date.now();
     if (
       busyRef.current ||
-      (val === lastScanRef.current.val && now - lastScanRef.current.at < 3500)
+      (val === lastScanRef.current.val && now - lastScanRef.current.at < 3000)
     ) {
       return;
     }
     lastScanRef.current = { val, at: now };
     busyRef.current = true;
     setScanFlash(true);
-    window.setTimeout(() => setScanFlash(false), 600);
+    window.setTimeout(() => setScanFlash(false), 500);
     try {
       await onScanRef.current(val);
     } finally {
@@ -80,7 +89,6 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
         return;
       }
 
-      // Waterfall constraints: prefer rear camera on mobile, seamlessly fall back to front/laptop webcam
       const attempts: MediaStreamConstraints[] = [
         {
           audio: false,
@@ -98,10 +106,7 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
             height: { ideal: 720 },
           },
         },
-        {
-          audio: false,
-          video: { facingMode: preferredFacing },
-        },
+        { audio: false, video: { facingMode: preferredFacing } },
         { audio: false, video: true },
       ];
 
@@ -127,8 +132,15 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
         return;
       }
 
-      // Detect actual facing mode & whether device has multiple cameras (e.g. mobile front + back)
-      const trackSettings = stream.getVideoTracks()[0]?.getSettings?.();
+      // Request continuous autofocus on mobile cameras for sharper, faster QR locks
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack?.applyConstraints) {
+        videoTrack
+          .applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] })
+          .catch(() => {});
+      }
+
+      const trackSettings = videoTrack?.getSettings?.();
       const actualFacing: 'environment' | 'user' =
         trackSettings?.facingMode === 'user'
           ? 'user'
@@ -164,41 +176,109 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
         }
       }
 
-      // Unified cross-browser QR decoding loop (handles both rear & selfie/mirrored frames automatically)
+      // Tier 1: Hardware-accelerated native BarcodeDetector (Android Chrome, Desktop Chrome/Edge — ~10ms/frame)
+      let nativeDetector: { detect: (src: CanvasImageSource) => Promise<{ rawValue?: string }[]> } | null = null;
+      const DetectorCtor = (window as unknown as { BarcodeDetector?: any }).BarcodeDetector;
+      if (DetectorCtor) {
+        try {
+          const supported =
+            typeof DetectorCtor.getSupportedFormats === 'function'
+              ? await DetectorCtor.getSupportedFormats()
+              : ['qr_code'];
+          if (Array.isArray(supported) && supported.includes('qr_code')) {
+            nativeDetector = new DetectorCtor({ formats: ['qr_code'] });
+          }
+        } catch {
+          nativeDetector = null;
+        }
+      }
+
+      // Hybrid fast scan loop:
+      // - Uses native BarcodeDetector directly on <video> when available (~15 fps, <10ms)
+      // - Falls back to optimized center-cropped jsQR (400px square, dontInvert) for iOS Safari / Firefox
       let lastFrameAt = 0;
+      let tickCount = 0;
       const scanLoop = (ts: number) => {
         if (!streamRef.current) return;
         rafRef.current = window.requestAnimationFrame(scanLoop);
-        if (ts - lastFrameAt < 160) return;
+
+        const interval = nativeDetector ? 65 : 110;
+        if (ts - lastFrameAt < interval || detectingRef.current || busyRef.current) return;
         lastFrameAt = ts;
 
         const v = videoRef.current;
-        const canvas = canvasRef.current;
-        if (!v || !canvas || v.readyState < 2 || v.videoWidth === 0 || v.videoHeight === 0) return;
+        if (!v || v.readyState < 2 || v.videoWidth === 0 || v.videoHeight === 0) return;
 
-        const scale = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
-        const w = Math.max(1, Math.round(v.videoWidth * scale));
-        const h = Math.max(1, Math.round(v.videoHeight * scale));
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
+        if (nativeDetector) {
+          detectingRef.current = true;
+          nativeDetector
+            .detect(v)
+            .then((codes) => {
+              const val = codes?.[0]?.rawValue?.trim();
+              if (val) void triggerScan(val);
+            })
+            .catch(() => {})
+            .finally(() => {
+              detectingRef.current = false;
+            });
+          return;
         }
+
+        // Optimized jsQR path (iOS Safari / Firefox):
+        // Alternate between tight center crop (fast, high-res on viewfinder) and scaled full frame
+        const canvas = canvasRef.current;
+        if (!canvas) return;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return;
 
-        // 1. Decode normal orientation
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.drawImage(v, 0, 0, w, h);
-        let found = decodeCanvas(ctx, w, h);
+        tickCount += 1;
+        const useFullFrame = tickCount % 4 === 0;
 
-        // 2. Also try horizontally flipped frame so mirrored/selfie views always decode
-        if (!found) {
+        let w: number;
+        let h: number;
+        if (useFullFrame) {
+          const scale = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+          w = Math.max(1, Math.round(v.videoWidth * scale));
+          h = Math.max(1, Math.round(v.videoHeight * scale));
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(v, 0, 0, w, h);
+        } else {
+          // Crop central 65% square matching the on-screen viewfinder box -> 4x faster!
+          const side = Math.round(Math.min(v.videoWidth, v.videoHeight) * 0.65);
+          const sx = Math.round((v.videoWidth - side) / 2);
+          const sy = Math.round((v.videoHeight - side) / 2);
+          const out = Math.min(400, side);
+          w = out;
+          h = out;
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(v, sx, sy, side, side, 0, 0, w, h);
+        }
+
+        let found = decodeCanvas(ctx, w, h, false);
+
+        // Only try flipped pass on front/selfie camera
+        if (!found && actualFacing === 'user') {
           ctx.save();
           ctx.translate(w, 0);
           ctx.scale(-1, 1);
-          ctx.drawImage(v, 0, 0, w, h);
+          if (useFullFrame) {
+            ctx.drawImage(v, 0, 0, w, h);
+          } else {
+            const side = Math.round(Math.min(v.videoWidth, v.videoHeight) * 0.65);
+            const sx = Math.round((v.videoWidth - side) / 2);
+            const sy = Math.round((v.videoHeight - side) / 2);
+            ctx.drawImage(v, sx, sy, side, side, 0, 0, w, h);
+          }
           ctx.restore();
-          found = decodeCanvas(ctx, w, h);
+          found = decodeCanvas(ctx, w, h, false);
         }
 
         if (found) {
@@ -228,7 +308,7 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
       const img = new Image();
       img.onload = async () => {
         try {
-          const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
+          const scale = Math.min(1, 1000 / Math.max(img.width, img.height));
           const w = Math.max(1, Math.round(img.width * scale));
           const h = Math.max(1, Math.round(img.height * scale));
           const canvas = document.createElement('canvas');
@@ -237,7 +317,7 @@ export function CameraQrScanner({ onScan, disabled }: CameraQrScannerProps) {
           const ctx = canvas.getContext('2d', { willReadFrequently: true });
           if (!ctx) return;
           ctx.drawImage(img, 0, 0, w, h);
-          const found = decodeCanvas(ctx, w, h);
+          const found = decodeCanvas(ctx, w, h, true);
           if (found) {
             await triggerScan(found);
           } else {
